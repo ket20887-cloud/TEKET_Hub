@@ -1,0 +1,8 @@
+# ห้ามขึ้น GitHub: ของต้นแบบ เฉลย บันทึกงาน และภาพหน้าจอ
+reference/
+private/
+CLAUDE.md
+tools/shots/
+node_modules/
+deploy/setup-database.sql
+PhysicsHub-move.zip

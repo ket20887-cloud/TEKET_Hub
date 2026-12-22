@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photoelectric</title>
+<style>*{box-sizing:border-box}body{margin:0;font-family:Anuphan,Sarabun,Tahoma,sans-serif;font-size:14px;color:#1c2431;background:#fff}
+.head{background:#e4f0fc;color:#1c2431;padding:8px 14px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;font-weight:700}
+.head label{font-weight:400}.stage{position:relative;width:100%}canvas{display:block;width:100%;height:100%}
+.panel{background:#f8fafc;border-top:1px solid #e2e8f0;padding:12px;display:flex;flex-direction:column;gap:12px}
+.line{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.line.between{justify-content:space-between}
+.col{flex:1;min-width:220px}.cap{display:flex;justify-content:space-between;gap:8px;font-weight:700;margin-bottom:6px;font-size:13px}
+input[type=range]{width:100%;height:36px}input[type=checkbox],input[type=radio]{width:18px;height:18px;vertical-align:middle}
+.spectrum-slider{-webkit-appearance:none;appearance:none;height:14px;border-radius:99px;background:linear-gradient(to right,#3b0764,#6d28d9,#2563eb,#06b6d4,#22c55e,#eab308,#f97316,#dc2626,#7f1d1d)}
+.spectrum-slider::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:#fff;border:3px solid #1e293b}
+input[type=range],input[type=radio],input[type=checkbox]{accent-color:#2f6cb3}
+select,button{min-height:40px;border-radius:99px;border:1px solid #cbd9ea;background:#fff;padding:4px 12px;font:inherit;font-weight:700;cursor:pointer}
+button.on{background:#2f6cb3;border-color:#2f6cb3;color:#fff}table{width:100%;border-collapse:collapse}td,th{padding:6px 10px;border-bottom:1px solid #e2e8f0;text-align:left}</style>
+</head>
+<body>
+<div class="head"><span>Photoelectric Effect Simulation</span>
+  <span class="line"><label><input id="pe-run-chk" type="checkbox" checked> Run</label><label><input id="pe-slow-chk" type="checkbox"> Slow</label></span></div>
+<div class="stage" style="height:340px"><canvas id="sim-photoelectric-canvas"></canvas></div>
+<div class="panel">
+  <div class="line between">
+    <span class="line"><label><input type="radio" name="pe-beam-mode-q" value="white"> แสงขาว</label><label><input type="radio" name="pe-beam-mode-q" value="laser" checked> เลเซอร์ (ความยาวคลื่นเดียว)</label></span>
+    <label>โลหะ <select id="pe-metal"><option value="K">K (2.20eV)</option><option value="Na">Na (2.28eV)</option><option value="Zn">Zn (3.74eV)</option><option value="Cu">Cu (4.70eV)</option></select></label>
+  </div>
+  <div class="line">
+    <div class="col"><div class="cap"><span>ความยาวคลื่น</span><span id="pe-wl-label"></span></div><input id="pe-wl-slider" class="spectrum-slider" type="range" min="200" max="700" step="5" value="500"></div>
+    <div class="col" id="int-box"><div class="cap"><span>ความเข้มแสง</span><span id="pe-int-label"></span></div><input id="pe-int-slider" type="range" min="15" max="100" step="5" value="55"></div>
+    <div class="col" id="vs-box"><div class="cap"><span>ความต่างศักย์ต้าน</span><span id="pe-vs-label"></span></div><input id="pe-vs-slider" type="range" min="0" max="3" step="0.05" value="0"></div>
+  </div>
+</div>
+<script>
+const CFG = (() => { try { return JSON.parse(decodeURIComponent(location.hash.slice(1)) || '{}'); } catch { return {}; } })();
+const State = { exam: { answers: {} }, activeSimCleanup: null };
+function post(msg) { parent.postMessage(msg, '*'); }
+function showToast(message) {
+  const t = document.createElement('div');
+  t.textContent = message;
+  t.style.cssText = 'position:fixed;left:8px;right:8px;top:8px;background:#0f172a;color:#fff;padding:8px 12px;border-radius:10px;text-align:center;z-index:9';
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2500);
+}
+function refreshNavBadges() {}
+let lastH = 0;
+setInterval(() => { const h = document.body.scrollHeight; if (Math.abs(h - lastH) > 2) { lastH = h; post({ type: 'LAB_HEIGHT', height: h }); } }, 500);
+
+
+    function wavelengthToColor(nm) {
+        if (nm < 380) return '#6d28d9';
+        if (nm >= 380 && nm < 440) return '#7c3aed';
+        if (nm >= 440 && nm < 475) return '#2563eb';
+        if (nm >= 475 && nm < 500) return '#0891b2';
+        if (nm >= 500 && nm < 565) return '#16a34a';
+        if (nm >= 565 && nm < 590) return '#ca8a04';
+        if (nm >= 590 && nm < 625) return '#ea580c';
+        if (nm >= 625 && nm <= 740) return '#dc2626';
+        return '#991b1b';
+    }
+
+
+    function initPhotoelectricSim(q) {
+        const canvas = document.getElementById('sim-photoelectric-canvas');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+
+        const METALS = {
+            K:  { name: 'K (2.20eV)',  W: 2.20 },
+            Na: { name: 'Na (2.28eV)', W: 2.28 },
+            Zn: { name: 'Zn (3.74eV)', W: 3.74 },
+            Cu: { name: 'Cu (4.70eV)', W: 4.70 }
+        };
+
+        const metalSel = document.getElementById('pe-metal');
+        const wlSlider = document.getElementById('pe-wl-slider');
+        const intSlider = document.getElementById('pe-int-slider');
+        const vsSlider = document.getElementById('pe-vs-slider');
+        const wlLabel = document.getElementById('pe-wl-label');
+        const intLabel = document.getElementById('pe-int-label');
+        const vsLabel = document.getElementById('pe-vs-label');
+        const runChk = document.getElementById('pe-run-chk');
+        const slowChk = document.getElementById('pe-slow-chk');
+        const beamRadios = document.querySelectorAll(`input[name="pe-beam-mode-${q.id}"]`);
+
+        let animId = null;
+        let photons = [];
+        let electrons = [];
+        let sparks = [];
+        let frameCount = 0;
+        const stopping = !!(q.simConfig && q.simConfig.mode === 'stopping');
+        const COLLECTOR = 125;
+
+        function getBeamMode() {
+            const checked = Array.from(beamRadios).find(r => r.checked);
+            return checked ? checked.value : 'laser';
+        }
+
+        function getParams() {
+            const metal = METALS[metalSel.value] || METALS.Na;
+            const wl = parseFloat(wlSlider.value);
+            const freqTHz = Math.round(300000 / wl);
+            const photonE = 1240 / wl;
+            const intensity = intSlider ? parseFloat(intSlider.value) : 60;
+            const vs = vsSlider ? parseFloat(vsSlider.value) : 0;
+            const ek = Math.max(0, photonE - metal.W);
+            const isRunning = runChk ? runChk.checked : true;
+            const isSlow = slowChk ? slowChk.checked : false;
+            const beamMode = getBeamMode();
+            return { metal, wl, freqTHz, photonE, intensity, vs, ek, isRunning, isSlow, beamMode };
+        }
+
+        function updateLabels() {
+            const p = getParams();
+            if (p.beamMode === 'white') {
+                wlLabel.textContent = 'White light (380nm - 700nm mixed)';
+            } else {
+                wlLabel.textContent = `${p.wl}nm (${p.freqTHz}THz, ${p.photonE.toFixed(2)}eV)`;
+            }
+            if (intLabel) intLabel.textContent = `${p.intensity}%`;
+            if (vsLabel) vsLabel.textContent = `${p.vs.toFixed(2)} V`;
+        }
+
+        function resize() {
+            const rect = canvas.parentElement.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        function drawRayGun(x, y, angle, beamColor) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(angle);
+
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
+            ctx.beginPath();
+            ctx.roundRect(-24, -10, 48, 24, 10);
+            ctx.fill();
+
+            ctx.fillStyle = '#f5ecd5';
+            ctx.strokeStyle = '#1e293b';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(-22, 4, 15, 20, 6);
+            ctx.fill(); ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(-4, 10, 6, 0, Math.PI);
+            ctx.stroke();
+
+            ctx.fillStyle = '#fbf3db';
+            ctx.beginPath();
+            ctx.roundRect(-28, -14, 52, 24, 12);
+            ctx.fill(); ctx.stroke();
+
+            ctx.strokeStyle = '#64748b';
+            ctx.lineWidth = 1.6;
+            [-12, -5, 2].forEach(rx => {
+                ctx.beginPath();
+                ctx.moveTo(rx, -10);
+                ctx.lineTo(rx, 4);
+                ctx.stroke();
+            });
+
+            ctx.fillStyle = beamColor;
+            ctx.strokeStyle = '#1e293b';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(23, -7, 11, 12, 4);
+            ctx.fill(); ctx.stroke();
+
+            ctx.restore();
+        }
+
+        function drawWavePhoton(x, y, angle, color) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(angle);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2.4;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            for (let i = -15; i <= 15; i += 1.5) {
+                const wy = Math.sin(i * 0.65) * 5.5;
+                if (i === -15) ctx.moveTo(i, wy);
+                else ctx.lineTo(i, wy);
+            }
+            ctx.stroke();
+
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.moveTo(18, 0);
+            ctx.lineTo(13, -3.5);
+            ctx.lineTo(13, 3.5);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+        }
+
+        function drawGraph(w, h, p) {
+            const gx = Math.max(w * 0.54, 240);
+            const gy = 34;
+            const gw = w - gx - 42;
+            const gh = h - 64;
+            if (gw < 110) return;
+
+            const yMax = 2.5;
+            const yMin = -5.0;
+            const yZero = gy + (yMax / (yMax - yMin)) * gh;
+            const pxPerEv = gh / (yMax - yMin);
+
+            const fMin = 350;
+            const fMax = 1500;
+            const freqToX = (f) => gx + ((f - fMin) / (fMax - fMin)) * gw;
+            const evToY = (ev) => yZero - ev * pxPerEv;
+
+            ctx.strokeStyle = '#e2e8f0';
+            ctx.lineWidth = 1;
+            for (let ev = -4; ev <= 2; ev += 1) {
+                const yy = evToY(ev);
+                ctx.beginPath(); ctx.moveTo(gx, yy); ctx.lineTo(gx + gw, yy); ctx.stroke();
+            }
+            [500, 700, 900, 1100, 1300].forEach(f => {
+                const xx = freqToX(f);
+                ctx.beginPath(); ctx.moveTo(xx, gy); ctx.lineTo(xx, gy + gh); ctx.stroke();
+            });
+
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx, gy + gh); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(gx, yZero); ctx.lineTo(gx + gw, yZero); ctx.stroke();
+
+            ctx.fillStyle = '#475569';
+            ctx.font = '600 12px Sarabun, sans-serif';
+            ctx.fillText('Electron energy(eV)', gx - 14, gy - 12);
+            ctx.fillText('Frequency (THz)', gx + gw - 74, yZero + 28);
+
+            ctx.fillStyle = '#475569';
+            ctx.font = '500 11px JetBrains Mono, monospace';
+            [500, 700, 900, 1100, 1300].forEach(f => {
+                const tx = freqToX(f);
+                ctx.beginPath(); ctx.moveTo(tx, yZero - 4); ctx.lineTo(tx, yZero + 4); ctx.stroke();
+                ctx.fillText(f, tx - 14, yZero + 16);
+            });
+
+            [2, 1, 0, -1, -2, -3, -4].forEach(ev => {
+                const ty = evToY(ev);
+                ctx.beginPath(); ctx.moveTo(gx - 4, ty); ctx.lineTo(gx + 4, ty); ctx.stroke();
+                ctx.fillText(ev, gx - 24, ty + 4);
+            });
+
+            const hEvTHz = 0.0041357;
+            const f0 = p.metal.W / hEvTHz;
+            const eAtFMin = hEvTHz * fMin - p.metal.W;
+            const eAtFMax = hEvTHz * fMax - p.metal.W;
+
+            ctx.save();
+            ctx.setLineDash([5, 4]);
+            ctx.strokeStyle = '#94a3b8';
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.moveTo(freqToX(fMin), Math.min(gy + gh, evToY(eAtFMin)));
+            ctx.lineTo(Math.min(gx + gw, freqToX(f0)), yZero);
+            ctx.stroke();
+            ctx.restore();
+
+            const yIntercept = evToY(-p.metal.W);
+            if (yIntercept <= gy + gh) {
+                ctx.fillStyle = '#64748b';
+                ctx.font = '600 10px JetBrains Mono, monospace';
+                ctx.fillText(`-W (${(-p.metal.W).toFixed(2)})`, gx + 6, yIntercept + 3);
+            }
+
+            if (freqToX(f0) < gx + gw) {
+                ctx.strokeStyle = '#4f93d9';
+                ctx.lineWidth = 2.4;
+                ctx.beginPath();
+                ctx.moveTo(freqToX(f0), yZero);
+                ctx.lineTo(gx + gw, Math.max(gy, evToY(eAtFMax)));
+                ctx.stroke();
+            }
+
+            if (p.beamMode === 'laser') {
+                const curX = Math.min(gx + gw, Math.max(gx, freqToX(p.freqTHz)));
+                const curY = Math.min(gy + gh, Math.max(gy, evToY(p.photonE - p.metal.W)));
+                const dotColor = wavelengthToColor(p.wl);
+
+                ctx.save();
+                ctx.setLineDash([3, 3]);
+                ctx.strokeStyle = dotColor;
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                ctx.moveTo(curX, yZero);
+                ctx.lineTo(curX, curY);
+                ctx.lineTo(gx, curY);
+                ctx.stroke();
+                ctx.restore();
+
+                ctx.fillStyle = dotColor;
+                ctx.beginPath();
+                ctx.arc(curX, curY, 6, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            }
+        }
+
+        function loop() {
+            const w = canvas.clientWidth;
+            const h = canvas.clientHeight;
+            ctx.clearRect(0, 0, w, h);
+
+            const p = getParams();
+            const speedMult = p.isRunning ? (p.isSlow ? 0.22 : 1.0) : 0;
+            const mainColor = p.beamMode === 'white' ? '#6366f1' : wavelengthToColor(p.wl);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, h);
+
+            const gunX = 52, gunY = 66;
+            drawRayGun(gunX, gunY, 0.72, mainColor);
+
+            ctx.fillStyle = mainColor;
+            ctx.font = '700 14px JetBrains Mono, monospace';
+            const gunText = p.beamMode === 'white'
+                ? 'White Light (Mixed)'
+                : `${p.wl}nm (${p.freqTHz}THz, ${p.photonE.toFixed(2)}eV)`;
+            ctx.fillText(gunText, 92, 56);
+
+            const plateX = Math.min(220, w * 0.25);
+            const plateY = h - 46;
+            const plateW = Math.min(136, w * 0.24);
+            const skewX = 22, skewY = 20;
+
+            ctx.fillStyle = '#dcdde1';
+            ctx.beginPath();
+            ctx.moveTo(plateX - plateW / 2, plateY);
+            ctx.lineTo(plateX + plateW / 2, plateY);
+            ctx.lineTo(plateX + plateW / 2 + skewX, plateY - skewY);
+            ctx.lineTo(plateX - plateW / 2 + skewX, plateY - skewY);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = '#c2c4ca';
+            ctx.fillRect(plateX - plateW / 2, plateY, plateW, 13);
+            ctx.fillStyle = '#a8abb3';
+            ctx.beginPath();
+            ctx.moveTo(plateX + plateW / 2, plateY);
+            ctx.lineTo(plateX + plateW / 2 + skewX, plateY - skewY);
+            ctx.lineTo(plateX + plateW / 2 + skewX, plateY - skewY + 13);
+            ctx.lineTo(plateX + plateW / 2, plateY + 13);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = '#475569';
+            ctx.font = '700 15px Prompt, sans-serif';
+            ctx.fillText(p.metal.name, Math.max(12, plateX - plateW / 2 - 78), plateY + 10);
+
+            if (q.simConfig && q.simConfig.mode === 'stopping') {
+                const colY = 115;
+                ctx.fillStyle = p.vs > 0 ? '#fee2e2' : '#f1f5f9';
+                ctx.strokeStyle = p.vs > 0 ? '#ef4444' : '#94a3b8';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.roundRect(plateX - 45, colY, 110, 10, 4);
+                ctx.fill(); ctx.stroke();
+                ctx.fillStyle = p.vs > 0 ? '#dc2626' : '#64748b';
+                ctx.font = '600 11px JetBrains Mono, monospace';
+                ctx.fillText(`Collector (-${p.vs.toFixed(2)}V)`, plateX - 42, colY - 6);
+            }
+
+            if (p.isRunning) {
+                frameCount++;
+                const spawnEvery = Math.max(7, Math.round(42 - p.intensity * 0.34));
+                if (frameCount % spawnEvery === 0) {
+                    const whitePalette = [650, 580, 520, 460, 410, 320];
+                    const simWl = p.beamMode === 'white'
+                        ? whitePalette[Math.floor(Math.random() * whitePalette.length)]
+                        : p.wl;
+                    const simPhotonE = 1240 / simWl;
+                    const simEk = Math.max(0, simPhotonE - p.metal.W);
+
+                    const jitter = (Math.random() - 0.5) * 28;
+                    const targetX = plateX + 8 + jitter;
+                    const targetY = plateY - 10;
+                    const startX = gunX + 26;
+                    const startY = gunY + 20;
+                    const dist = Math.hypot(targetX - startX, targetY - startY);
+
+                    photons.push({
+                        x: startX,
+                        y: startY,
+                        vx: ((targetX - startX) / dist) * 3.8,
+                        vy: ((targetY - startY) / dist) * 3.8,
+                        targetY,
+                        color: wavelengthToColor(simWl),
+                        ek: simEk
+                    });
+                }
+            }
+
+            for (let i = photons.length - 1; i >= 0; i--) {
+                const ph = photons[i];
+                ph.x += ph.vx * speedMult;
+                ph.y += ph.vy * speedMult;
+                drawWavePhoton(ph.x, ph.y, Math.atan2(ph.vy, ph.vx), ph.color);
+
+                if (ph.y >= ph.targetY) {
+                    photons.splice(i, 1);
+                    sparks.push({ x: ph.x, y: ph.y, r: 2, alpha: 0.9, color: ph.color });
+
+                    if (ph.ek > 0.01) {
+                        const launchSpeed = 1.6 + Math.sqrt(ph.ek) * 1.45;
+                        electrons.push({
+                            x: ph.x,
+                            y: ph.y - 4,
+                            y0: ph.y - 4,
+                            v0: launchSpeed,
+                            vx: stopping ? 0.05 + Math.random() * 0.25 : 0.45 + Math.random() * 0.55,
+                            vy: -launchSpeed,
+                            ek: ph.ek
+                        });
+                    }
+                }
+            }
+
+            for (let i = sparks.length - 1; i >= 0; i--) {
+                const sp = sparks[i];
+                sp.r += 0.9 * speedMult;
+                sp.alpha -= 0.06 * speedMult;
+                if (sp.alpha <= 0) { sparks.splice(i, 1); continue; }
+                ctx.strokeStyle = sp.color;
+                ctx.globalAlpha = Math.max(0, sp.alpha);
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.globalAlpha = 1;
+            }
+
+            for (let i = electrons.length - 1; i >= 0; i--) {
+                const el = electrons[i];
+                const acc = stopping && p.vs > 0 ? (el.v0 * el.v0 / (2 * (el.y0 - COLLECTOR))) * (p.vs / el.ek) : 0;
+                el.x += el.vx * speedMult;
+                el.y += (el.vy + 0.5 * acc * speedMult) * speedMult;
+                el.vy += acc * speedMult;
+                if (stopping && el.y <= COLLECTOR) { electrons.splice(i, 1); continue; }
+
+                ctx.fillStyle = '#2563eb';
+                ctx.beginPath();
+                ctx.arc(el.x, el.y, 5.2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 10px sans-serif';
+                ctx.fillText('-', el.x - 2.6, el.y + 3);
+
+                if (el.y < 15 || el.y > plateY + 4 || el.x > Math.max(w * 0.50, 225)) {
+                    electrons.splice(i, 1);
+                }
+            }
+
+            drawGraph(w, h, p);
+
+            animId = requestAnimationFrame(loop);
+        }
+
+        resize();
+        updateLabels();
+        metalSel.addEventListener('change', updateLabels);
+        wlSlider.addEventListener('input', updateLabels);
+        if (intSlider) intSlider.addEventListener('input', updateLabels);
+        if (vsSlider) vsSlider.addEventListener('input', updateLabels);
+        beamRadios.forEach(r => r.addEventListener('change', updateLabels));
+        window.addEventListener('resize', resize);
+        animId = requestAnimationFrame(loop);
+
+        State.activeSimCleanup = () => {
+            if (animId) cancelAnimationFrame(animId);
+            window.removeEventListener('resize', resize);
+        };
+    }
+
+
+const q = { id: 'q', simConfig: { mode: CFG.mode || 'ek' } };
+if (CFG.metal) document.getElementById('pe-metal').value = CFG.metal;
+if (CFG.wavelength) document.getElementById('pe-wl-slider').value = CFG.wavelength;
+if (CFG.intensity) document.getElementById('pe-int-slider').value = CFG.intensity;
+document.getElementById(q.simConfig.mode === 'stopping' ? 'int-box' : 'vs-box').remove();
+initPhotoelectricSim(q);
+</script>
+</body>
+</html>

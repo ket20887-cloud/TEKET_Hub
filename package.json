@@ -1,0 +1,14 @@
+{
+  "name": "physics-hub",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tools/test.mjs && node tools/test-video.mjs && node tools/test-live.mjs && node tools/test-link.mjs",
+    "test:browser": "node tools/e2e-all.mjs",
+    "dev": "node tools/dev-server.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "puppeteer-core": "^26.3.0"
+  }
+}

@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bohr</title>
+<style>*{box-sizing:border-box}body{margin:0;font-family:Anuphan,Sarabun,Tahoma,sans-serif;font-size:14px;color:#1c2431;background:#fff}
+.head{background:#e4f0fc;color:#1c2431;padding:8px 14px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;font-weight:700}
+.head label{font-weight:400}.stage{position:relative;width:100%}canvas{display:block;width:100%;height:100%}
+.panel{background:#f8fafc;border-top:1px solid #e2e8f0;padding:12px;display:flex;flex-direction:column;gap:12px}
+.line{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.line.between{justify-content:space-between}
+.col{flex:1;min-width:220px}.cap{display:flex;justify-content:space-between;gap:8px;font-weight:700;margin-bottom:6px;font-size:13px}
+input[type=range]{width:100%;height:36px}input[type=checkbox],input[type=radio]{width:18px;height:18px;vertical-align:middle}
+.spectrum-slider{-webkit-appearance:none;appearance:none;height:14px;border-radius:99px;background:linear-gradient(to right,#3b0764,#6d28d9,#2563eb,#06b6d4,#22c55e,#eab308,#f97316,#dc2626,#7f1d1d)}
+.spectrum-slider::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:#fff;border:3px solid #1e293b}
+input[type=range],input[type=radio],input[type=checkbox]{accent-color:#2f6cb3}
+select,button{min-height:40px;border-radius:99px;border:1px solid #cbd9ea;background:#fff;padding:4px 12px;font:inherit;font-weight:700;cursor:pointer}
+button.on{background:#2f6cb3;border-color:#2f6cb3;color:#fff}table{width:100%;border-collapse:collapse}td,th{padding:6px 10px;border-bottom:1px solid #e2e8f0;text-align:left}</style>
+</head>
+<body>
+<div class="head"><span>Spectrum of Hydrogen Atom</span><span style="font-weight:400;font-size:12px">แตะเส้นวงโคจรเพื่อเลือกชั้นพลังงานได้</span></div>
+<div class="stage" style="height:360px;cursor:pointer"><canvas id="sim-bohr-canvas"></canvas></div>
+<div class="panel"><div class="line">
+  <label>n เริ่มต้น <select id="bohr-ni"><option value="">-- เลือก --</option><option value="6">n = 6</option><option value="5">n = 5</option><option value="4">n = 4</option><option value="3">n = 3</option><option value="2">n = 2</option></select></label>
+  <label>n สุดท้าย <select id="bohr-nf"><option value="">-- เลือก --</option><option value="5">n = 5</option><option value="4">n = 4</option><option value="3">n = 3</option><option value="2">n = 2</option><option value="1">n = 1</option></select></label>
+  <button id="bohr-trigger-btn" type="button">จำลองการคายแสง</button>
+</div></div>
+<script>
+const CFG = (() => { try { return JSON.parse(decodeURIComponent(location.hash.slice(1)) || '{}'); } catch { return {}; } })();
+const State = { exam: { answers: {} }, activeSimCleanup: null };
+function post(msg) { parent.postMessage(msg, '*'); }
+function showToast(message) {
+  const t = document.createElement('div');
+  t.textContent = message;
+  t.style.cssText = 'position:fixed;left:8px;right:8px;top:8px;background:#0f172a;color:#fff;padding:8px 12px;border-radius:10px;text-align:center;z-index:9';
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2500);
+}
+function refreshNavBadges() {}
+let lastH = 0;
+setInterval(() => { const h = document.body.scrollHeight; if (Math.abs(h - lastH) > 2) { lastH = h; post({ type: 'LAB_HEIGHT', height: h }); } }, 500);
+
+
+    function wavelengthToColor(nm) {
+        if (nm < 380) return '#6d28d9';
+        if (nm >= 380 && nm < 440) return '#7c3aed';
+        if (nm >= 440 && nm < 475) return '#2563eb';
+        if (nm >= 475 && nm < 500) return '#0891b2';
+        if (nm >= 500 && nm < 565) return '#16a34a';
+        if (nm >= 565 && nm < 590) return '#ca8a04';
+        if (nm >= 590 && nm < 625) return '#ea580c';
+        if (nm >= 625 && nm <= 740) return '#dc2626';
+        return '#991b1b';
+    }
+
+
+    function initBohrSim(q) {
+        const canvas = document.getElementById('sim-bohr-canvas');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+
+        const niSel = document.getElementById('bohr-ni');
+        const nfSel = document.getElementById('bohr-nf');
+        const trigBtn = document.getElementById('bohr-trigger-btn');
+        const energyInp = document.getElementById('bohr-energy-input');
+        const colorSel = document.getElementById('bohr-color-select');
+        const jumpStatus = document.getElementById('bohr-jump-status');
+
+        let animId = null;
+        let currentNi = parseInt(niSel.value, 10) || 4;
+        let currentNf = parseInt(nfSel.value, 10) || 2;
+        let progress = 1;
+        let waveOffset = 0;
+        let orbitAngle = -0.35;
+        let hoveredOrbit = null;
+        let clickStage = 0;
+
+        function computeTransition(ni, nf) {
+            if (!ni || !nf || ni <= nf) return null;
+            const ei = -13.6 / (ni * ni);
+            const ef = -13.6 / (nf * nf);
+            const dE = Math.abs(ef - ei);
+            const lambdaNm = 1240 / dE;
+            return { ni, nf, dE, lambdaNm, color: wavelengthToColor(lambdaNm) };
+        }
+
+        function saveAnswer() {
+            const ni = parseInt(niSel.value, 10);
+            const nf = parseInt(nfSel.value, 10);
+            const r = CFG.report;
+            if (r && ni && nf && ni > nf) {
+                post({ type: 'LAB_ANSWER', part: r.ni, value: 'n = ' + ni });
+                post({ type: 'LAB_ANSWER', part: r.nf, value: 'n = ' + nf });
+            }
+        }
+
+        function triggerJump() {
+            const ni = parseInt(niSel.value, 10);
+            const nf = parseInt(nfSel.value, 10);
+            if (!ni || !nf) {
+                showToast('กรุณาเลือกทั้งวงโคจรเริ่มต้น (nᵢ) และวงโคจรสุดท้าย (n_f)', 'warning');
+                return;
+            }
+            if (ni <= nf) {
+                showToast('การคายโฟตอน วงโคจรเริ่มต้น (nᵢ) ต้องสูงกว่าวงโคจรสุดท้าย (n_f)', 'warning');
+                return;
+            }
+            currentNi = ni;
+            currentNf = nf;
+            progress = 0;
+            orbitAngle = -0.32;
+            saveAnswer();
+        }
+
+        function getGeometry(w, h) {
+            const barY = 34;
+            const barH = 46;
+            const boxTop = barY + barH + 20;
+            const boxH = h - boxTop - 10;
+            const cx = w * 0.22;
+            const cy = boxTop + boxH * 0.74;
+            const maxR = Math.min(w * 0.68, boxH * 0.92);
+            const stepR = maxR / 6.3;
+            const radii = [0, stepR * 1, stepR * 2, stepR * 3, stepR * 4, stepR * 5, stepR * 6];
+            return { barY, barH, boxTop, boxH, cx, cy, radii };
+        }
+
+        function detectOrbitAt(mx, my) {
+            const w = canvas.clientWidth;
+            const h = canvas.clientHeight;
+            const { boxTop, cx, cy, radii } = getGeometry(w, h);
+            if (my < boxTop) return null;
+            const dist = Math.hypot(mx - cx, my - cy);
+            let bestN = null;
+            let minDiff = 16;
+            for (let n = 1; n <= 6; n++) {
+                const diff = Math.abs(dist - radii[n]);
+                if (diff < minDiff) {
+                    minDiff = diff;
+                    bestN = n;
+                }
+            }
+            return bestN;
+        }
+
+        function onCanvasMove(e) {
+            const rect = canvas.getBoundingClientRect();
+            hoveredOrbit = detectOrbitAt(e.clientX - rect.left, e.clientY - rect.top);
+        }
+
+        function onCanvasClick(e) {
+            const rect = canvas.getBoundingClientRect();
+            const n = detectOrbitAt(e.clientX - rect.left, e.clientY - rect.top);
+            if (!n) return;
+
+            if (clickStage === 0) {
+                if (n < 2) {
+                    showToast('วงโคจรเริ่มต้นสำหรับการคายแสงต้องเป็น n = 2 ขึ้นไป', 'warning');
+                    return;
+                }
+                niSel.value = String(n);
+                clickStage = 1;
+                showToast(`เลือกชั้นเริ่มต้น nᵢ = ${n} แล้ว คลิกวงโคจรชั้นสุดท้าย (n_f) ที่ต่ำกว่า`, 'info');
+            } else {
+                const ni = parseInt(niSel.value, 10);
+                if (n >= ni) {
+                    niSel.value = String(n);
+                    showToast(`เปลี่ยนชั้นเริ่มต้นเป็น nᵢ = ${n} คลิกวงโคจรที่ต่ำกว่าเพื่อคายโฟตอน`, 'info');
+                    return;
+                }
+                nfSel.value = String(n);
+                clickStage = 0;
+                triggerJump();
+            }
+        }
+
+        function resize() {
+            const rect = canvas.parentElement.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        function loop() {
+            const w = canvas.clientWidth;
+            const h = canvas.clientHeight;
+            ctx.clearRect(0, 0, w, h);
+
+            if (progress < 1) {
+                progress = Math.min(1, progress + 0.024);
+            } else {
+                orbitAngle -= 0.008;
+            }
+            waveOffset += 0.14;
+
+            const trans = computeTransition(currentNi, currentNf);
+            const { barY, barH, boxTop, boxH, cx, cy, radii } = getGeometry(w, h);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, h);
+
+            const padX = 16;
+            const barW = w - padX * 2;
+            ctx.fillStyle = '#3f3f46';
+            ctx.fillRect(padX, barY, barW, barH);
+
+            const nmToX = (nm) => {
+                const minLog = Math.log10(60);
+                const maxLog = Math.log10(25000);
+                const clamped = Math.min(25000, Math.max(60, nm));
+                return padX + ((Math.log10(clamped) - minLog) / (maxLog - minLog)) * barW;
+            };
+
+            const visStart = nmToX(380);
+            const visEnd = nmToX(740);
+            const grad = ctx.createLinearGradient(visStart, 0, visEnd, 0);
+            grad.addColorStop(0, '#5b21b6');
+            grad.addColorStop(0.18, '#2563eb');
+            grad.addColorStop(0.38, '#06b6d4');
+            grad.addColorStop(0.58, '#22c55e');
+            grad.addColorStop(0.75, '#eab308');
+            grad.addColorStop(0.88, '#f97316');
+            grad.addColorStop(1, '#dc2626');
+            ctx.fillStyle = grad;
+            ctx.fillRect(visStart, barY, visEnd - visStart, barH);
+
+            [410, 434, 486, 656].forEach(lineNm => {
+                const lx = nmToX(lineNm);
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+                ctx.lineWidth = 1.2;
+                ctx.beginPath(); ctx.moveTo(lx, barY); ctx.lineTo(lx, barY + barH); ctx.stroke();
+            });
+
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+            ctx.lineWidth = 1.3;
+            ctx.beginPath();
+            for (let x = padX; x <= padX + barW; x += 1.5) {
+                const t = (x - padX) / barW;
+                const phase = 145 * (1 - Math.exp(-3.4 * t));
+                const y = barY + barH / 2 + Math.sin(phase) * 15;
+                if (x === padX) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+
+            ctx.fillStyle = '#1e293b';
+            ctx.font = '600 12px JetBrains Mono, monospace';
+            [100, 500, 1000, 5000, 10000].forEach(nm => {
+                const tx = nmToX(nm);
+                ctx.fillText(`${nm}nm`, tx - 20, barY - 10);
+                ctx.strokeStyle = '#334155';
+                ctx.lineWidth = 1.2;
+                ctx.beginPath(); ctx.moveTo(tx, barY - 7); ctx.lineTo(tx, barY); ctx.stroke();
+            });
+
+            if (trans) {
+                const ax = nmToX(trans.lambdaNm);
+                ctx.fillStyle = trans.color;
+                ctx.beginPath();
+                ctx.moveTo(ax, barY + barH + 2);
+                ctx.lineTo(ax - 7, barY + barH + 11);
+                ctx.lineTo(ax - 2.5, barY + barH + 11);
+                ctx.lineTo(ax - 2.5, barY + barH + 17);
+                ctx.lineTo(ax + 2.5, barY + barH + 17);
+                ctx.lineTo(ax + 2.5, barY + barH + 11);
+                ctx.lineTo(ax + 7, barY + barH + 11);
+                ctx.closePath();
+                ctx.fill();
+            }
+
+            ctx.fillStyle = '#eceef2';
+            ctx.fillRect(padX, boxTop, barW, boxH);
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(padX, boxTop, barW, boxH);
+            ctx.clip();
+
+            for (let n = 1; n <= 6; n++) {
+                const isHover = hoveredOrbit === n;
+                const isActive = (n === currentNi || n === currentNf);
+                ctx.strokeStyle = isHover ? '#06b6d4' : (isActive ? '#334155' : '#8b95a5');
+                ctx.lineWidth = isHover ? 2.6 : (isActive ? 1.5 : 1.1);
+                ctx.beginPath();
+                ctx.arc(cx, cy, radii[n], 0, Math.PI * 2);
+                ctx.stroke();
+
+                ctx.fillStyle = isHover ? '#0891b2' : '#475569';
+                ctx.font = '700 11px JetBrains Mono, monospace';
+                ctx.fillText(`n=${n}`, cx + radii[n] * 0.96 - 10, cy + 14);
+            }
+
+            ctx.fillStyle = '#ef4444';
+            ctx.beginPath();
+            ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 16px sans-serif';
+            ctx.fillText('+', cx - 5, cy + 5.5);
+
+            if (trans) {
+                const jumpAngle = -0.32;
+                const rStart = radii[trans.ni];
+                const rEnd = radii[trans.nf];
+                const sx = cx + Math.cos(jumpAngle) * rStart;
+                const sy = cy + Math.sin(jumpAngle) * rStart;
+                const ex = cx + Math.cos(jumpAngle) * rEnd;
+                const ey = cy + Math.sin(jumpAngle) * rEnd;
+
+                ctx.fillStyle = 'rgba(59, 130, 246, 0.35)';
+                ctx.beginPath();
+                ctx.arc(sx, sy, 8.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.strokeStyle = '#64748b';
+                ctx.lineWidth = 4.5;
+                ctx.beginPath();
+                ctx.moveTo(sx, sy);
+                ctx.lineTo(ex, ey);
+                ctx.stroke();
+
+                const headAngle = Math.atan2(ey - sy, ex - sx);
+                ctx.fillStyle = '#64748b';
+                ctx.beginPath();
+                ctx.moveTo(ex, ey);
+                ctx.lineTo(ex - 11 * Math.cos(headAngle - 0.45), ey - 11 * Math.sin(headAngle - 0.45));
+                ctx.lineTo(ex - 11 * Math.cos(headAngle + 0.45), ey - 11 * Math.sin(headAngle + 0.45));
+                ctx.closePath();
+                ctx.fill();
+
+                const curX = progress < 1
+                    ? sx + (ex - sx) * progress
+                    : cx + Math.cos(orbitAngle) * rEnd;
+                const curY = progress < 1
+                    ? sy + (ey - sy) * progress
+                    : cy + Math.sin(orbitAngle) * rEnd;
+
+                ctx.fillStyle = '#1d4ed8';
+                ctx.beginPath();
+                ctx.arc(curX, curY, 9, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 14px sans-serif';
+                ctx.fillText('-', curX - 3, curY + 4.5);
+
+                const midX = (sx + ex) / 2 + 12;
+                const midY = (sy + ey) / 2 - 26;
+                ctx.save();
+                ctx.translate(midX, midY);
+                ctx.rotate(-1.05);
+                ctx.strokeStyle = trans.color;
+                ctx.lineWidth = 2.4;
+                ctx.beginPath();
+                for (let i = 0; i <= 48; i += 2) {
+                    const wy = Math.sin(i * 0.55 - waveOffset) * 8.5;
+                    if (i === 0) ctx.moveTo(i, wy);
+                    else ctx.lineTo(i, wy);
+                }
+                ctx.stroke();
+                ctx.restore();
+
+                ctx.fillStyle = trans.color;
+                ctx.font = '700 14px Prompt, sans-serif';
+                ctx.fillText(`Light Emission (n=${trans.ni} → n=${trans.nf})`, midX - 24, midY + 56);
+            }
+
+            ctx.restore();
+            animId = requestAnimationFrame(loop);
+        }
+
+        resize();
+        trigBtn.addEventListener('click', triggerJump);
+        niSel.addEventListener('change', saveAnswer);
+        nfSel.addEventListener('change', saveAnswer);
+        if (energyInp) energyInp.addEventListener('input', saveAnswer);
+        if (colorSel) colorSel.addEventListener('change', saveAnswer);
+        canvas.addEventListener('mousemove', onCanvasMove);
+        canvas.addEventListener('click', onCanvasClick);
+        window.addEventListener('resize', resize);
+        animId = requestAnimationFrame(loop);
+
+        State.activeSimCleanup = () => {
+            if (animId) cancelAnimationFrame(animId);
+            canvas.removeEventListener('mousemove', onCanvasMove);
+            canvas.removeEventListener('click', onCanvasClick);
+            window.removeEventListener('resize', resize);
+        };
+    }
+
+
+if (CFG.ni) document.getElementById('bohr-ni').value = CFG.ni;
+if (CFG.nf) document.getElementById('bohr-nf').value = CFG.nf;
+initBohrSim({ id: 'q', answerType: 'bohr' });
+</script>
+</body>
+</html>

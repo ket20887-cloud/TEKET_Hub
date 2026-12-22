@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laser</title>
+<style>*{box-sizing:border-box}body{margin:0;font-family:Anuphan,Sarabun,Tahoma,sans-serif;font-size:14px;color:#1c2431;background:#fff}
+.head{background:#e4f0fc;color:#1c2431;padding:8px 14px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;font-weight:700}
+.head label{font-weight:400}.stage{position:relative;width:100%}canvas{display:block;width:100%;height:100%}
+.panel{background:#f8fafc;border-top:1px solid #e2e8f0;padding:12px;display:flex;flex-direction:column;gap:12px}
+.line{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.line.between{justify-content:space-between}
+.col{flex:1;min-width:220px}.cap{display:flex;justify-content:space-between;gap:8px;font-weight:700;margin-bottom:6px;font-size:13px}
+input[type=range]{width:100%;height:36px}input[type=checkbox],input[type=radio]{width:18px;height:18px;vertical-align:middle}
+.spectrum-slider{-webkit-appearance:none;appearance:none;height:14px;border-radius:99px;background:linear-gradient(to right,#3b0764,#6d28d9,#2563eb,#06b6d4,#22c55e,#eab308,#f97316,#dc2626,#7f1d1d)}
+.spectrum-slider::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:#fff;border:3px solid #1e293b}
+input[type=range],input[type=radio],input[type=checkbox]{accent-color:#2f6cb3}
+select,button{min-height:40px;border-radius:99px;border:1px solid #cbd9ea;background:#fff;padding:4px 12px;font:inherit;font-weight:700;cursor:pointer}
+button.on{background:#2f6cb3;border-color:#2f6cb3;color:#fff}table{width:100%;border-collapse:collapse}td,th{padding:6px 10px;border-bottom:1px solid #e2e8f0;text-align:left}</style>
+</head>
+<body>
+<div class="head"><span>Laser Photon Counter</span>
+  <label>ช่วงเวลา <select id="laser-time-sel"><option value="0.25">0.25 s</option><option value="0.50">0.50 s</option><option value="1.00" selected>1.00 s</option></select></label></div>
+<div class="stage" style="height:220px"><canvas id="sim-laser-canvas"></canvas></div>
+<script>
+const CFG = (() => { try { return JSON.parse(decodeURIComponent(location.hash.slice(1)) || '{}'); } catch { return {}; } })();
+const State = { exam: { answers: {} }, activeSimCleanup: null };
+function post(msg) { parent.postMessage(msg, '*'); }
+function showToast(message) {
+  const t = document.createElement('div');
+  t.textContent = message;
+  t.style.cssText = 'position:fixed;left:8px;right:8px;top:8px;background:#0f172a;color:#fff;padding:8px 12px;border-radius:10px;text-align:center;z-index:9';
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2500);
+}
+function refreshNavBadges() {}
+let lastH = 0;
+setInterval(() => { const h = document.body.scrollHeight; if (Math.abs(h - lastH) > 2) { lastH = h; post({ type: 'LAB_HEIGHT', height: h }); } }, 500);
+
+
+    function wavelengthToColor(nm) {
+        if (nm < 380) return '#6d28d9';
+        if (nm >= 380 && nm < 440) return '#7c3aed';
+        if (nm >= 440 && nm < 475) return '#2563eb';
+        if (nm >= 475 && nm < 500) return '#0891b2';
+        if (nm >= 500 && nm < 565) return '#16a34a';
+        if (nm >= 565 && nm < 590) return '#ca8a04';
+        if (nm >= 590 && nm < 625) return '#ea580c';
+        if (nm >= 625 && nm <= 740) return '#dc2626';
+        return '#991b1b';
+    }
+
+
+    function initLaserSim() {
+        const canvas = document.getElementById('sim-laser-canvas');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        const timeSel = document.getElementById('laser-time-sel');
+
+        let animId = null;
+        let pulses = [];
+        let tick = 0;
+
+        function resize() {
+            const rect = canvas.parentElement.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        function loop() {
+            const w = canvas.clientWidth;
+            const h = canvas.clientHeight;
+            ctx.clearRect(0, 0, w, h);
+            tick++;
+
+            const tSec = timeSel ? parseFloat(timeSel.value) : 1.0;
+            const totalJoules = ((CFG.power || 8.8) * tSec).toFixed(2);
+
+            ctx.fillStyle = '#173052';
+            ctx.fillRect(0, 0, w, h);
+
+            ctx.strokeStyle = 'rgba(99, 102, 241, 0.08)';
+            ctx.lineWidth = 1;
+            for (let x = 0; x < w; x += 28) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+            for (let y = 0; y < h; y += 28) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+
+            const cy = h / 2 + 8;
+
+            ctx.fillStyle = '#1e293b';
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(24, cy - 30, 112, 60, 12);
+            ctx.fill(); ctx.stroke();
+
+            ctx.fillStyle = '#38bdf8';
+            ctx.font = '700 13px JetBrains Mono, monospace';
+            ctx.fillText(`P = ${CFG.power || 8.8} W`, 38, cy - 5);
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '600 12px JetBrains Mono, monospace';
+            ctx.fillText(`λ = ${CFG.wavelength || 450} nm`, 38, cy + 15);
+
+            const beamGrad = ctx.createLinearGradient(136, 0, w - 130, 0);
+            beamGrad.addColorStop(0, 'rgba(56, 189, 248, 0.32)');
+            beamGrad.addColorStop(1, 'rgba(59, 130, 246, 0.08)');
+            ctx.fillStyle = beamGrad;
+            ctx.fillRect(136, cy - 12, Math.max(40, w - 270), 24);
+
+            if (tick % 8 === 0) {
+                pulses.push({ x: 140 });
+            }
+
+            for (let i = pulses.length - 1; i >= 0; i--) {
+                pulses[i].x += 5;
+                const px = pulses[i].x;
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 2.4;
+                ctx.beginPath();
+                for (let dx = -13; dx <= 13; dx += 2) {
+                    const dy = Math.sin(dx * 0.65) * 6.5;
+                    if (dx === -13) ctx.moveTo(px + dx, cy + dy);
+                    else ctx.lineTo(px + dx, cy + dy);
+                }
+                ctx.stroke();
+                if (px > w - 135) pulses.splice(i, 1);
+            }
+
+            const detX = w - 132;
+            ctx.fillStyle = '#0f172a';
+            ctx.strokeStyle = '#6366f1';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(detX, cy - 36, 112, 72, 12);
+            ctx.fill(); ctx.stroke();
+
+            ctx.fillStyle = '#a5b4fc';
+            ctx.font = '600 10px Prompt, sans-serif';
+            ctx.fillText(`พลังงานรวมใน ${tSec.toFixed(2)}s`, detX + 12, cy - 14);
+            ctx.fillStyle = '#34d399';
+            ctx.font = '700 16px JetBrains Mono, monospace';
+            ctx.fillText(`${totalJoules} J`, detX + 12, cy + 12);
+
+            animId = requestAnimationFrame(loop);
+        }
+
+        resize();
+        window.addEventListener('resize', resize);
+        animId = requestAnimationFrame(loop);
+        State.activeSimCleanup = () => {
+            if (animId) cancelAnimationFrame(animId);
+            window.removeEventListener('resize', resize);
+        };
+    }
+
+initLaserSim();
+</script>
+</body>
+</html>

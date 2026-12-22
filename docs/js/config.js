@@ -1,0 +1,1 @@
+window.CONFIG = { url: 'https://bcdbrdodctekhvbdsjav.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJjZGJyZG9kY3Rla2h2YmRzamF2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc5MzAzOTYsImV4cCI6MjExMzUwNjM5Nn0.zx65jIg2V40kTN-KlakEKoyYC2p7gad1D55pBJOv6Gs' };
