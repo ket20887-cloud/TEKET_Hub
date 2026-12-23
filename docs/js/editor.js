@@ -1,6 +1,6 @@
 // แบบทดสอบฝั่งครู: สร้าง / เปิด-ปิด / แก้คำถามและแลบ / ดูผล / นำเข้า-ส่งออก
 const Editor = (() => {
-  let c, openId = null;
+  let c, openId = null, sub = 'q', fRoom = '', fText = '';
   const STATUS = { draft: 'ยังไม่เปิด', open: 'เปิดให้ทำ', closed: 'ปิดแล้ว' };
   const LABS = { photoelectric: 'โฟโตอิเล็กทริก', bohr: 'สเปกตรัมไฮโดรเจน', laser: 'เลเซอร์กับโฟตอน', debroglie: 'คลื่นเดอบรอยล์' };
   const STARTER = `<!DOCTYPE html>
@@ -176,6 +176,20 @@ const Editor = (() => {
       const sent = mine.filter(a => a.score !== null);
       return { s, mine, best: sent.length ? Math.max(...sent.map(a => Number(a.score))) : null };
     });
+    const roomList = [...new Set(students.map(roomOf))].sort((a, b) => a.localeCompare(b, 'th', { numeric: true }));
+    const shown = () => {
+      const t = fText.trim().toLowerCase();
+      return byStudent.filter(r => (!fRoom || roomOf(r.s) === fRoom) && (!t || `${r.s.sid} ${fullName(r.s)} ${r.s.nickname || ''}`.toLowerCase().includes(t) || String(r.s.no ?? '') === t));
+    };
+    const rowsHtml = list => list.map(r => `<tr><td>${esc(roomOf(r.s))}</td><td class="num">${esc(r.s.no ?? '')}</td><td>${esc(fullName(r.s))}<div class="small dim">${esc(r.s.sid)}</div></td>
+          <td>${r.mine.map(a => a.score === null ? '<span class="badge warn">กำลังทำ</span>' : `<span class="badge">${num(a.score)} (${clock(a.seconds)})</span>`).join(' ') || '<span class="dim">ยังไม่ทำ</span>'}</td>
+          <td class="num"><b>${num(r.best)}</b></td>
+          <td>${r.mine.length ? `<button class="btn sm" data-reset="${esc(r.s.sid)}">ให้ทำใหม่</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">ไม่พบนักเรียน</td></tr>';
+    const drawRows = () => {
+      const list = shown();
+      $('#rb', box).innerHTML = rowsHtml(list);
+      $('#f-count', box).textContent = `แสดง ${list.length} จาก ${byStudent.length} คน`;
+    };
     box.innerHTML = `<div class="stack">
       <div class="row between"><button class="btn sm" id="back">‹ แบบทดสอบทั้งหมด</button>
         <span class="badge ${q.status === 'open' ? 'ok' : 'warn'}">${STATUS[q.status]}</span></div>
@@ -183,27 +197,45 @@ const Editor = (() => {
         <button class="btn" id="settings">ตั้งค่า</button>
         <button class="btn ${q.status === 'open' ? 'red' : 'green'}" id="toggle">${q.status === 'open' ? 'ปิดแบบทดสอบ' : 'เปิดให้นักเรียนทำ'}</button></div>
       ${done.length ? '<div class="small" style="color:var(--warn)">มีนักเรียนส่งแล้ว ถ้าแก้คำถามหรือเฉลย คะแนนที่ส่งไปแล้วจะไม่คิดใหม่</div>' : ''}
+      <div class="tabs"><button class="tab ${sub === 'q' ? 'on' : ''}" data-sub="q">คำถาม (${res.questions.length})</button>
+        <button class="tab ${sub === 'r' ? 'on' : ''}" data-sub="r">ผลการทำ (${byStudent.filter(r => r.mine.length).length}/${students.length})</button></div>
+      ${sub === 'q' ? `
       <div class="row between"><h3>คำถาม</h3><div class="row">
         <button class="btn sm" id="export" ${res.questions.length ? '' : 'disabled'}>ส่งออก JSON</button>
         <button class="btn sm" id="import">นำเข้า JSON</button><button class="btn primary" id="add">+ คำถาม</button></div></div>
       <div class="list">${res.questions.map((x, i) => `<div class="card row between"><div class="grow"><span class="badge">ข้อ ${i + 1}</span>
         <span class="badge">${x.lab.kind === 'file' ? 'แลบ: ' + esc(LABS[x.lab.name] || x.lab.name) : x.lab.kind === 'html' ? 'แลบโค้ดเอง' : 'ไม่มีแลบ'}</span>
         <span class="badge">${num(x.parts.reduce((t, p) => t + Number(p.points), 0))} คะแนน</span><h4>${esc(x.title)}</h4></div>
-        <div class="row"><button class="btn sm" data-edit="${esc(x.id)}">แก้</button><button class="btn sm red" data-del="${esc(x.id)}">ลบ</button></div></div>`).join('') || '<div class="card empty">ยังไม่มีคำถาม</div>'}</div>
-      <div class="row between"><h3>ผลการทำ</h3><button class="btn sm" id="csv">ส่งออก CSV</button></div>
-      <div class="wrap"><table><thead><tr><th>ห้อง</th><th class="num">เลขที่</th><th>ชื่อ</th><th>แต่ละครั้ง (เวลา)</th><th class="num">สูงสุด</th><th></th></tr></thead><tbody>
-        ${byStudent.map(r => `<tr><td>${esc(roomOf(r.s))}</td><td class="num">${esc(r.s.no ?? '')}</td><td>${esc(fullName(r.s))}</td>
-          <td>${r.mine.map(a => a.score === null ? '<span class="badge warn">กำลังทำ</span>' : `<span class="badge">${num(a.score)} (${clock(a.seconds)})</span>`).join(' ') || '<span class="dim">ยังไม่ทำ</span>'}</td>
-          <td class="num"><b>${num(r.best)}</b></td>
-          <td>${r.mine.length ? `<button class="btn sm" data-reset="${esc(r.s.sid)}">ให้ทำใหม่</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">ยังไม่มีนักเรียนในวิชานี้</td></tr>'}
-      </tbody></table></div></div>`;
-    $('#back').onclick = () => { openId = null; c.redraw(); };
+        <div class="row"><button class="btn sm" data-edit="${esc(x.id)}">แก้</button><button class="btn sm red" data-del="${esc(x.id)}">ลบ</button></div></div>`).join('') || '<div class="card empty">ยังไม่มีคำถาม</div>'}</div>` : `
+      <div class="row between"><div class="row">
+        <select id="f-room" style="width:auto;max-width:100%" aria-label="ห้อง"><option value="">ทุกห้อง</option>${roomList.map(r => `<option ${r === fRoom ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
+        <input id="f-text" type="search" placeholder="ค้นหาชื่อ / รหัส / เลขที่" value="${esc(fText)}" style="width:auto;min-width:170px;max-width:100%"></div>
+        <button class="btn sm" id="csv">ส่งออก CSV</button></div>
+      <div class="small dim" id="f-count"></div>
+      <div class="wrap"><table><thead><tr><th>ห้อง</th><th class="num">เลขที่</th><th>ชื่อ</th><th>แต่ละครั้ง (เวลา)</th><th class="num">สูงสุด</th><th></th></tr></thead><tbody id="rb"></tbody></table></div>`}
+    </div>`;
+    $$('[data-sub]', box).forEach(b => b.onclick = () => { sub = b.dataset.sub; detail(box); });
+    $('#back').onclick = () => { openId = null; sub = 'q'; fRoom = ''; fText = ''; c.redraw(); };
     $('#settings').onclick = () => quizForm(q);
     $('#toggle').onclick = e => busy(e.target, async () => {
       await Api.rpc('teacher_save_quiz', { p: { ...q, status: q.status === 'open' ? 'closed' : 'open' } });
       await c.reload();
     });
     const nextSort = res.questions.reduce((m, x) => Math.max(m, x.sort), 0) + 1;
+    if (sub === 'r') {
+      drawRows();
+      $('#f-room').onchange = e => { fRoom = e.target.value; drawRows(); };
+      $('#f-text').oninput = e => { fText = e.target.value; drawRows(); };
+      $('#rb').onclick = async e => {
+        const b = e.target.closest('[data-reset]');
+        if (!b) return;
+        if (!await ask('ลบผลการทำทุกครั้งของนักเรียนคนนี้ เพื่อให้ทำใหม่', { ok: 'ลบผลสอบ', danger: true })) return;
+        await busy(b, async () => { await Api.rpc('teacher_reset_attempts', { p_quiz: q.id, p_sid: b.dataset.reset }); await c.reload(); });
+      };
+      $('#csv').onclick = () => c.csv(`ผลแบบทดสอบ_${q.title}.csv`, [['ห้อง', 'เลขที่', 'รหัส', 'ชื่อ', 'สูงสุด', 'ครั้งที่ทำ'],
+        ...shown().map(r => [roomOf(r.s), r.s.no, r.s.sid, fullName(r.s), r.best ?? '', r.mine.filter(a => a.score !== null).map(a => `${num(a.score)} (${clock(a.seconds)})`).join(' | ')])]);
+      return;
+    }
     $('#add').onclick = () => questionForm(null, nextSort);
     $('#import').onclick = () => importModal(nextSort - 1);
     $('#export').onclick = () => {
@@ -217,12 +249,6 @@ const Editor = (() => {
     };
     $$('[data-edit]', box).forEach(b => b.onclick = () => questionForm(res.questions.find(x => x.id === b.dataset.edit)));
     $$('[data-del]', box).forEach(b => b.onclick = () => c.remove('question', b.dataset.del, 'ลบคำถามข้อนี้ (คะแนนที่ส่งแล้วไม่เปลี่ยน)'));
-    $$('[data-reset]', box).forEach(b => b.onclick = async () => {
-      if (!await ask('ลบผลการทำทุกครั้งของนักเรียนคนนี้ เพื่อให้ทำใหม่', { ok: 'ลบผลสอบ', danger: true })) return;
-      await busy(b, async () => { await Api.rpc('teacher_reset_attempts', { p_quiz: q.id, p_sid: b.dataset.reset }); await c.reload(); });
-    });
-    $('#csv').onclick = () => c.csv(`ผลแบบทดสอบ_${q.title}.csv`, [['ห้อง', 'เลขที่', 'รหัส', 'ชื่อ', 'สูงสุด', 'ครั้งที่ทำ'],
-      ...byStudent.map(r => [roomOf(r.s), r.s.no, r.s.sid, fullName(r.s), r.best ?? '', r.mine.filter(a => a.score !== null).map(a => `${num(a.score)} (${clock(a.seconds)})`).join(' | ')])]);
   }
 
   function tab(box, ctx) {

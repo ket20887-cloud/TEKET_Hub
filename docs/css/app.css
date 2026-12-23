@@ -1,7 +1,7 @@
 :root{--bg:#f6f3f9;--card:#fff;--ink:#27303f;--dim:#667085;--line:#e9e3ee;--blue:#9dc3e2;--blue-strong:#4f82ad;--blue-soft:#e8f1f9;--blue-faint:#e3ebf4;
 --pink:#ffb5cc;--lilac:#e2b9db;--teal:#9dd2d8;--ok:#1d7d5a;--bad:#bb3556;--warn:#8a5f00;
 --field:#faf8fc;--soft:#f7f4fa;--chip:#f0ebf4;--bad-soft:#fadce4;--ok-soft:#dff2f3;--warn-soft:#fdf1d8;--on-primary:#fff;
---ring-a:#9dc3e2;--ring-b:#ffb5cc;--ring-c:#e2b9db;--glow:none;
+--ring-a:#9dc3e2;--ring-b:#6fa3cf;--ring-c:#4f82ad;--glow:none;
 --art:linear-gradient(160deg,#e8f1f9 0,#fadce4 55%,#e2b9db 100%);--scrim:rgba(40,35,60,.4);
 --shadow:0 8px 26px rgba(120,100,150,.10);color-scheme:light}
 :root[data-theme=dark]{--bg:#131417;--card:#222329;--ink:#ececf0;--dim:#a0a2ad;--line:#34363e;--blue:#8fd1ee;--blue-strong:#efae99;--blue-soft:#2a3139;--blue-faint:#33363e;
@@ -185,3 +185,32 @@ body.locked{overflow:hidden}
 :root[data-theme=dark] .lab{background:#fff}
 @media print{:root[data-theme=dark]{--card:#fff;--ink:#000;--bg:#fff;--line:#999}}
 .qrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.qrow .check{flex:1 1 200px;min-width:0}.qpts{display:flex;align-items:center;gap:6px;color:var(--dim);font-size:13px}.qpts input{width:76px;min-height:40px;padding:4px 10px;text-align:center}.qpts input:disabled{opacity:.4}
+
+/* หน้าคะแนนนักเรียน: ทุกอย่างอยู่ในกรอบเดียว (การ์ดข้างในเป็นช่องเรียบ ๆ) */
+.hub{display:flex;flex-direction:column;gap:14px}
+.hub .card,.hub .me,.hub .grades{background:var(--blue-soft);box-shadow:none;border-radius:18px;padding:14px}
+:root[data-theme=dark] .hub .card,:root[data-theme=dark] .hub .me,:root[data-theme=dark] .hub .grades{background:var(--blue-faint)}
+.hub h3{margin:6px 0 0}
+.who{display:flex;align-items:center;gap:14px}
+.wname{font-size:18px}
+.avatar{width:72px;height:72px;border-radius:50%;overflow:hidden;flex:none;display:grid;place-items:center;background:var(--blue-soft);color:var(--blue-strong);font-size:30px;font-weight:600;box-shadow:inset 0 0 0 2px var(--blue-faint)}
+.avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.rank-row{padding:10px 8px;border-bottom:1px solid var(--line);gap:10px}
+.rank-row .rk{width:32px;text-align:center;font-weight:600}
+.rank-row.me-row{background:var(--blue-soft);border-radius:12px;font-weight:600}
+.logo{overflow:hidden}.logo img{width:100%;height:100%;object-fit:cover;display:block}
+.greet{border-radius:22px;padding:18px 20px;color:#fff;background:linear-gradient(135deg,#4f82ad,#2f5d86);display:flex;flex-direction:column;gap:4px}
+:root[data-theme=dark] .greet{background:linear-gradient(135deg,#3b3f4d,#24252c)}
+.greet svg{width:20px;height:20px;flex:none}
+.greet .g1{display:flex;align-items:center;gap:8px;opacity:.92;font-size:15px}
+.greet .g2{font-size:clamp(22px,6vw,30px);font-weight:700;line-height:1.3;margin:2px 0 6px;overflow-wrap:anywhere}
+.greet .nick{font-weight:500;font-size:.62em;opacity:.85}
+.greet .g3{font-size:14px;opacity:.95}
+.greet .g3 span{display:inline-flex;align-items:flex-start;gap:8px}
+.greet .g3 svg{width:18px;height:18px;margin-top:2px}
+.hubsub{display:flex;flex-direction:column;align-items:center;gap:6px}.hubsub .tabs{justify-content:center}
+
+.badge.bad{background:var(--bad-soft);color:var(--bad)}
+.hub .tab.on{background:var(--blue-soft);box-shadow:none}
+.greetlink{background:none;border:0;padding:4px 0;min-height:32px;color:#fff;opacity:.85;text-decoration:underline;font:inherit;font-size:13px;cursor:pointer}.greetlink:hover{opacity:1}
+.ok-note{background:var(--blue-soft);color:var(--ink)}

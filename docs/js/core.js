@@ -145,11 +145,11 @@ const Theme = {
 };
 document.addEventListener('click', e => { if (e.target.closest('[data-theme-toggle]')) Theme.toggle(); });
 
-function header(title, sub, actions = '', badge = '', after = '') {
+function header(title, sub, actions = '', badge = '', after = '', quiet = false) {
   const label = Theme.get() === 'dark' ? 'เปลี่ยนเป็นโหมดสว่าง' : 'เปลี่ยนเป็นโหมดมืด';
   const theme = `<button class="round" data-theme-toggle aria-label="${label}" title="สว่าง / มืด">${Theme.icon()}</button>`;
   $('#top').innerHTML = `<div class="bar">${title ? `<div class="logo">${badge || ICON.atom}</div>
-    <div class="grow"><b>${esc(title)}</b><small>${esc(sub)}</small></div>` : '<div class="grow"></div>'}${actions}${theme}${after}</div>`;
+    ${quiet ? '<div class="grow"></div>' : `<div class="grow"><b>${esc(title)}</b><small>${esc(sub)}</small></div>`}` : '<div class="grow"></div>'}${actions}${theme}${after}</div>`;
 }
 
 const App = {

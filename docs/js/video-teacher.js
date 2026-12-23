@@ -21,7 +21,9 @@ const VideoTeacher = (() => {
   const isFake = id => !Api.live && /^demo[A-Za-z0-9_-]{2,16}$/.test(id);
 
   // ใส่เครื่องเล่นตัวอย่างลงกล่อง คืนตัวเครื่องเล่น และทำลายเองเมื่อกล่องถูกถอดออกจากหน้า
+  const PENDING = 'PENDING_ID';   // ยังไม่ได้ใส่ลิงก์ (สร้างจากรายการหลายคลิป)
   async function preview(el, youtubeId) {
+    if (youtubeId === PENDING) return null;
     const m = await import('./video/preview.js');
     if (!el.isConnected) return null;
     const p = isFake(youtubeId) ? m.createFakePreview(el, { duration: 40 }) : m.createPreview(el, youtubeId);
@@ -55,9 +57,10 @@ const VideoTeacher = (() => {
       <div class="row no-print">
         <select id="vt-sub" style="width:auto;max-width:100%" aria-label="รายวิชา">${ctx.subjectOptions(ctx.subjectId)}</select>
         <button class="btn primary" id="vt-add" ${ctx.subjectId ? '' : 'disabled'}>+ บทเรียนวิดีโอ</button>
+        <button class="btn" id="vt-bulk" ${ctx.subjectId ? '' : 'disabled'}>+ เพิ่มหลายคลิปพร้อมกัน</button>
       </div>
       <div class="grid">${lessons.map(l => `<div class="card stack" data-lesson="${esc(l.id)}">
-        <div class="row between"><h3 class="grow">${esc(l.title)}</h3><span class="badge ${STATE[l.state][0]}">${STATE[l.state][1]}</span></div>
+        <div class="row between"><h3 class="grow">${esc(l.title)}</h3><span class="badge ${STATE[l.state][0]}">${STATE[l.state][1]}</span>${l.youtube_id === PENDING ? ' <span class="badge warn">ยังไม่ใส่ลิงก์</span>' : ''}</div>
         <div class="small dim">${mmss(l.duration)} นาที · ${num(l.questions)} คำถาม · ${num(l.points)} คะแนน · เริ่มเรียน ${num(l.started)} คน · ครบ ${num(l.done)} คน${
           l.closes_at && l.state === 'open' ? ` · ปิดรับ ${esc(new Date(l.closes_at).toLocaleString('th-TH'))}` : ''}</div>
         <div class="small ${linked(l.id) ? 'ok' : 'dim'}">${linked(l.id) ? `เข้าสมุดคะแนน: ${esc(linked(l.id).title)}` : 'ยังไม่เข้าสมุดคะแนน (เพิ่มได้ที่แท็บสมุดคะแนน → ดึงคะแนนจาก)'}</div>
@@ -70,6 +73,7 @@ const VideoTeacher = (() => {
         </div></div>`).join('') || '<div class="card empty">ยังไม่มีบทเรียนวิดีโอในวิชานี้</div>'}</div></div>`;
     $('#vt-sub', box).onchange = e => { ctx.subjectId = e.target.value; ctx.redraw(); };
     $('#vt-add', box).onclick = () => lessonForm(ctx, null);
+    $('#vt-bulk', box).onclick = () => bulkForm(ctx);
     $$('[data-lesson]', box).forEach(card => {
       const l = lessons.find(x => x.id === card.dataset.lesson);
       $$('[data-act]', card).forEach(b => b.onclick = () => ({
@@ -98,8 +102,8 @@ const VideoTeacher = (() => {
 
   function lessonForm(ctx, lesson) {
     const l = lesson || { subject_id: ctx.subjectId };
-    const link = !l.youtube_id ? '' : /^demo/.test(l.youtube_id) ? l.youtube_id : `https://youtu.be/${l.youtube_id}`;
-    let videoId = l.youtube_id || '';
+    const link = !l.youtube_id || l.youtube_id === PENDING ? '' : /^demo/.test(l.youtube_id) ? l.youtube_id : `https://youtu.be/${l.youtube_id}`;
+    let videoId = l.youtube_id === PENDING ? '' : (l.youtube_id || '');
     let readSeconds = 0;   // ความยาวที่เครื่องเล่นอ่านได้จริง
     const m = ctx.formModal(lesson ? 'แก้บทเรียนวิดีโอ' : 'บทเรียนวิดีโอใหม่', `
       ${ctx.field('ลิงก์ YouTube', 'link', link, 'required autocomplete="off" placeholder="https://youtu.be/…"', true)}
@@ -322,5 +326,64 @@ const VideoTeacher = (() => {
     });
   }
 
-  return { tab };
+
+  /* ---------------- เพิ่มหลายคลิปพร้อมกัน ---------------- */
+  // รับรายการทีละบรรทัด: ชื่อ + ความยาว (นาที.วินาที เช่น 13.56 นาที) + ลิงก์ YouTube (ไม่มีลิงก์ก็ได้ ใส่ทีหลัง)
+  function parseBulk(text, parseId, prefix = '') {
+    const rows = [];
+    for (const raw of String(text).split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      const linkM = line.match(/https?:\/\/\S+/);
+      const id = linkM ? (parseId(linkM[0]) || '') : '';
+      let rest = linkM ? line.replace(linkM[0], ' ') : line;
+      const all = [...rest.matchAll(/(\d{1,3})\s*[.:]\s*(\d{2})(?!\d)\s*(นาที)?/g)];
+      const dm = all.find(m => m[3]) || all[all.length - 1];
+      if (!dm) { rows.push({ line, error: 'ไม่พบความยาว (เช่น 13.56 นาที)' }); continue; }
+      const mins = Number(dm[1]), secs = Number(dm[2]);
+      if (secs > 59) { rows.push({ line, error: 'วินาทีต้องไม่เกิน 59' }); continue; }
+      const duration = mins * 60 + secs;
+      rest = rest.replace(dm[0], ' ');
+      const title = (prefix + rest.replace(/^\s*(?:[•·*\-–—]|\d+[.)])\s*/, '').replace(/[\s()（）[\]:|–—-]+$/g, '').replace(/^[\s()（）[\]:|–—-]+/g, '').replace(/\s+/g, ' ').trim()).slice(0, 200);
+      if (!title) { rows.push({ line, error: 'ไม่พบชื่อบทเรียน' }); continue; }
+      if (duration < 5 || duration > 36000) { rows.push({ line, error: 'ความยาวไม่ถูกต้อง' }); continue; }
+      rows.push({ line, title, duration, id: linkM && !id ? '' : id, badLink: !!linkM && !id });
+    }
+    return rows;
+  }
+
+  function bulkForm(ctx) {
+    const sub = ctx.db.subjects.find(s => s.id === ctx.subjectId);
+    const dlg = modal('เพิ่มหลายคลิปพร้อมกัน' + (sub ? ' · ' + sub.code : ''),
+      '<div class="stack"><div class="small dim">วางรายการทีละบรรทัด ชื่อ + ความยาว (เช่น 13.56 นาที) + ลิงก์ YouTube ถ้ามี ไม่มีลิงก์ก็เพิ่มได้ แล้วกด "แก้" ใส่ลิงก์ทีหลัง บรรทัดที่ไม่มีความยาว (เช่นหัวข้อบท) จะถูกข้าม ทุกคลิปเป็นฉบับร่าง ยังไม่เปิดให้นักเรียน</div>' +
+      '<div><label class="f">ใส่คำนำหน้าชื่อทุกคลิป (ไม่บังคับ)</label><input id="bk-prefix" maxlength="60" placeholder="เช่น บทที่ 19 · "></div>' +
+      '<textarea id="bk-text" rows="9" placeholder="• แรงนิวเคลียร์ — 13.56 นาที&#10;• พลังงานยึดเหนี่ยว ตอนที่ 1 — 31.16 นาที https://youtu.be/xxxxxxxxxxx"></textarea>' +
+      '<div id="bk-out" class="small"></div></div>',
+      { foot: '<button class="btn" data-close>ปิด</button><button class="btn primary" id="bk-go" disabled>เพิ่มบทเรียน</button>' });
+    let rows = [];
+    const out = $('#bk-out', dlg.el), go = $('#bk-go', dlg.el);
+    const refresh = async () => {
+      const { parseYoutubeId } = await import('./video/guard.js');
+      rows = parseBulk($('#bk-text', dlg.el).value, parseYoutubeId, $('#bk-prefix', dlg.el).value);
+      const ok = rows.filter(r => !r.error);
+      out.innerHTML = rows.map(r => r.error
+        ? '<div class="bad">ข้าม: ' + esc(r.line.slice(0, 80)) + ' (' + esc(r.error) + ')</div>'
+        : '<div>' + esc(r.title) + ' · ' + mmss(r.duration) + (r.badLink ? ' <span class="bad">ลิงก์ใช้ไม่ได้ จะเพิ่มโดยไม่มีลิงก์</span>' : r.id ? ' · มีลิงก์' : ' · ยังไม่มีลิงก์') + '</div>').join('');
+      go.disabled = !ok.length;
+      go.textContent = ok.length ? 'เพิ่ม ' + ok.length + ' บทเรียน' : 'เพิ่มบทเรียน';
+    };
+    $('#bk-text', dlg.el).oninput = refresh;
+    $('#bk-prefix', dlg.el).oninput = refresh;
+    go.onclick = () => busy(go, async () => {
+      const ok = rows.filter(r => !r.error);
+      let n = 0;
+      for (const r of ok) {
+        await Api.rpc('teacher_video_save_lesson', { p: { id: '', subject_id: ctx.subjectId, title: r.title, youtube_id: r.id || PENDING, duration: r.duration, closes_at: '' } });
+        n++;
+      }
+      dlg.close(); toast('เพิ่ม ' + n + ' บทเรียนแล้ว (ฉบับร่าง)', 'ok'); await ctx.reload();
+    });
+  }
+
+  return { tab, parseBulk };
 })();

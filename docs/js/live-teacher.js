@@ -584,31 +584,41 @@ const LiveTeacher = (() => {
     if (!ctx.subjectId) { box.innerHTML = '<div class="card empty">ยังไม่มีรายวิชา</div>'; return; }
     const room = LS('ph-att-room', '');
     const myRoom = rooms(ctx).includes(room) ? room : '';
-    const d = await Api.rpc('teacher_live_attendance', { p_subject: ctx.subjectId, p_room: myRoom || null });
+    let d = await Api.rpc('teacher_live_attendance', { p_subject: ctx.subjectId, p_room: myRoom || null });
     if (mine !== gen) return;
     const ses = d.sessions;
-    const stat = r => { const c = Object.values(r.cells).filter(x => x.present !== null); const n = c.filter(x => x.present).length; return { n, t: c.length, pct: c.length ? Math.round(n / c.length * 100) : null }; };
+    const cov = r => new Set((r.makeup && r.makeup.ids) || []);
+    const per = (ctx.db.subjects.find(s => s.id === ctx.subjectId) || {}).makeup_minutes ?? 50;
+    const stat = r => { const c = Object.values(r.cells).filter(x => x.present !== null); const n = c.filter(x => x.present).length + Object.keys(r.cells).filter(id => cov(r).has(id) && r.cells[id].present === false).length; return { n, t: c.length, pct: c.length ? Math.round(n / c.length * 100) : null }; };
     const dt = x => new Date(x).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
     const cellText = c => !c ? '-' : c.present === null ? '…' : c.present ? '✓' : 'ขาด';
+    const bodyHtml = () => (d.rows.map(r => { const st = stat(r); return '<tr class="' + (st.pct !== null && st.pct < 80 ? 'lv-low' : '') + '"><td class="num">' + esc(r.no) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.room) + '</td>' +
+        ses.map(x => { const c = r.cells[x.id]; const cv = c && c.present === false && cov(r).has(x.id); return '<td class="lv-ac ' + (c ? (c.present === null ? 'wait' : c.present || cv ? 'yes' : 'no') : '') + '">' + (c ? '<button data-s="' + esc(x.id) + '" data-sid="' + esc(r.sid) + '">' + (cv ? 'ชดเชย' : cellText(c)) + (c.manual ? ' ✎' : '') + (c.present === null ? ' ' + c.n + '/' + x.asked : '') + '</button>' : '-') + '</td>'; }).join('') +
+        '<td class="num">' + st.n + ' / ' + st.t + '</td><td class="num"><b>' + (st.pct === null ? '-' : st.pct + '%') + '</b></td><td class="num small">' + (r.makeup && r.makeup.absent ? r.makeup.covered + '/' + r.makeup.absent + ' คาบ · ' + r.makeup.minutes + ' น.' : (r.makeup && r.makeup.minutes ? r.makeup.minutes + ' น.' : '-')) + '</td></tr>'; }).join('') || '<tr><td colspan="' + (6 + ses.length) + '" class="empty">ยังไม่มีนักเรียน/คาบ</td></tr>');
     const root = document.createElement('div');
     root.className = 'stack';
     root.innerHTML = '<div class="card stack"><div class="row between"><h3 class="grow">เช็คชื่อ (Quiz Live)</h3></div>' + subjectPills(ctx) +
       '<div class="row"><select id="at-room" style="width:auto;max-width:100%" aria-label="ห้อง"><option value="">ทุกห้อง</option>' + rooms(ctx).map(r => '<option ' + (r === myRoom ? 'selected' : '') + '>' + esc(r) + '</option>').join('') + '</select>' +
       '<button class="btn" id="at-new">+ คาบเช็คชื่อเอง</button><button class="btn" id="at-csv">CSV</button><button class="btn primary" id="at-xlsx">Excel</button></div>' +
-      '<div class="small dim">นับว่ามาเรียนเมื่อคาบจบแล้วและตอบอย่างน้อยครึ่งหนึ่ง (ปัดขึ้น) ของข้อที่ถามจริง · ระหว่างคาบแสดง … · กดช่องเพื่อเช็คเอง (✎ = ครูเช็คเอง) · แถวสีแดง = มาต่ำกว่า 80%</div></div>' +
+      '<div class="row"><label class="small" for="at-per">ชดเชยด้วยวิดีโอ: ขาด 1 คาบ ต้องดูคลิปครบ (100% และตอบคำถามได้ตั้งแต่ครึ่งหนึ่ง) รวม</label><input id="at-per" type="number" min="0" max="600" step="5" value="' + per + '" style="width:90px"><span class="small">นาที (0 = ปิด)</span><button class="btn sm" id="at-per-save">บันทึก</button></div>' +
+      '<div class="small dim">นับว่ามาเรียนเมื่อคาบจบแล้วและตอบอย่างน้อยครึ่งหนึ่ง (ปัดขึ้น) ของข้อที่ถามจริง · ระหว่างคาบแสดง … · กดช่องเพื่อสลับ มา / ขาด ทันที (✎ = ครูเช็คเอง · กดค้างหรือคลิกขวาเพื่อกลับไปใช้ค่าที่ระบบคิด) · แถวสีแดง = มาต่ำกว่า 80%</div></div>' +
       '<div class="wrap"><table class="lv-att"><thead><tr><th>เลขที่</th><th>ชื่อ</th><th>ห้อง</th>' +
       ses.map(x => '<th class="lv-athead">' + esc(dt(x.date)) + '<div class="small dim">' + esc(x.title) + (x.manual ? ' ✎' : '') + '</div><div class="small dim">' + (x.status === 'ended' ? 'ถาม ' + x.asked + ' · ต้อง ' + x.need : 'กำลังสด') + '</div></th>').join('') +
-      '<th class="num">มา</th><th class="num">%</th></tr></thead><tbody>' +
-      (d.rows.map(r => { const st = stat(r); return '<tr class="' + (st.pct !== null && st.pct < 80 ? 'lv-low' : '') + '"><td class="num">' + esc(r.no) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.room) + '</td>' +
-        ses.map(x => { const c = r.cells[x.id]; return '<td class="lv-ac ' + (c ? (c.present === null ? 'wait' : c.present ? 'yes' : 'no') : '') + '">' + (c ? '<button data-s="' + esc(x.id) + '" data-sid="' + esc(r.sid) + '">' + cellText(c) + (c.manual ? ' ✎' : '') + (c.present === null ? ' ' + c.n + '/' + x.asked : '') + '</button>' : '-') + '</td>'; }).join('') +
-        '<td class="num">' + st.n + ' / ' + st.t + '</td><td class="num"><b>' + (st.pct === null ? '-' : st.pct + '%') + '</b></td></tr>'; }).join('') || '<tr><td colspan="' + (5 + ses.length) + '" class="empty">ยังไม่มีนักเรียน/คาบ</td></tr>') + '</tbody></table></div>';
+      '<th class="num">มา</th><th class="num">%</th><th class="num">ชดเชยวิดีโอ</th></tr></thead><tbody id="at-body">' +
+      bodyHtml() + '</tbody></table></div>';
     box.replaceChildren(root);
     bindSubjects(root, ctx);
     $('#at-room', root).onchange = e => { LSset('ph-att-room', e.target.value); ctx.redraw(); };
-    const table = () => [['เลขที่', 'ชื่อ', 'ห้อง', ...ses.map(x => dt(x.date) + ' ' + x.title), 'มา', 'ทั้งหมด', '%'],
-      ...d.rows.map(r => { const st = stat(r); return [r.no, r.name, r.room, ...ses.map(x => { const c = r.cells[x.id]; return !c ? '' : c.present === null ? 'กำลังสด' : (c.present ? 'มา' : 'ขาด') + (c.manual ? ' (ครูเช็คเอง)' : ''); }), st.n, st.t, st.pct ?? '']; })];
+    const table = () => [['เลขที่', 'ชื่อ', 'ห้อง', ...ses.map(x => dt(x.date) + ' ' + x.title), 'มา (รวมชดเชย)', 'ทั้งหมด', '%', 'ชดเชยด้วยวิดีโอ (คาบ)', 'นาทีวิดีโอที่ผ่าน'],
+      ...d.rows.map(r => { const st = stat(r); return [r.no, r.name, r.room, ...ses.map(x => { const c = r.cells[x.id]; return !c ? '' : c.present === null ? 'กำลังสด' : (c.present ? 'มา' : cov(r).has(x.id) ? 'ชดเชยด้วยวิดีโอ' : 'ขาด') + (c.manual ? ' (ครูเช็คเอง)' : ''); }), st.n, st.t, st.pct ?? '', r.makeup ? r.makeup.covered : '', r.makeup ? r.makeup.minutes : '']; })];
     $('#at-csv', root).onclick = () => ctx.csv('QuizLive_เช็คชื่อ.csv', table());
     $('#at-xlsx', root).onclick = e => busy(e.target, () => xlsx('QuizLive_เช็คชื่อ', { 'เช็คชื่อ': table() }));
+    $('#at-per-save', root).onclick = e => busy(e.target, async () => {
+      const v = Number($('#at-per', root).value);
+      if (!Number.isInteger(v) || v < 0 || v > 600) throw new Error('ใส่จำนวนนาที 0-600');
+      await Api.rpc('teacher_live_makeup_set', { p_subject: ctx.subjectId, p_minutes: v });
+      toast('บันทึกแล้ว', 'ok'); await ctx.reload();
+    });
     $('#at-new', root).onclick = () => {
       const m = modal('คาบเช็คชื่อเอง (ไม่ได้เล่น)', '<div class="form"><div class="full small dim">สร้างคาบเพื่อติ๊กมา/ขาดเอง ไม่นับเข้าคะแนน Quiz</div>' +
         '<div><label class="f">วันที่</label><input type="date" id="an-date" value="' + new Date().toLocaleDateString('sv-SE') + '"></div>' +
@@ -620,16 +630,31 @@ const LiveTeacher = (() => {
         m.close(); toast('สร้างคาบแล้ว กดช่องเพื่อติ๊กมา/ขาด', 'ok'); ctx.redraw();
       });
     };
-    root.addEventListener('click', e => {
-      const b = e.target.closest('button[data-s]');
+    const setCell = async (b, value) => {
+      b.disabled = true;
+      try {
+        await Api.rpc('teacher_live_attendance_set', { p_session: b.dataset.s, p_sid: b.dataset.sid, p_present: value });
+        d = await Api.rpc('teacher_live_attendance', { p_subject: ctx.subjectId, p_room: myRoom || null });
+        $('#at-body', root).innerHTML = bodyHtml();
+      } catch (err) { toast(err.message, 'bad'); b.disabled = false; }
+    };
+    const cellBtn = e => e.target.closest('button[data-s]');
+    let press = null;
+    root.addEventListener('pointerdown', e => {
+      const b = cellBtn(e);
       if (!b) return;
-      const r = d.rows.find(x => x.sid === b.dataset.sid), x = ses.find(y => y.id === b.dataset.s), c = r.cells[x.id];
-      const m = modal(r.name, '<div class="stack"><div>' + esc(dt(x.date)) + ' · ' + esc(x.title) + '</div><div class="small dim">ตอบ ' + c.n + ' จากที่ถาม ' + x.asked + ' ข้อ (ต้อง ' + x.need + ') · ตอนนี้: ' + (c.present === null ? 'ยังไม่ตัดสิน' : c.present ? 'มาเรียน' : 'ขาด') + (c.manual ? ' (ครูเช็คเอง)' : '') + '</div></div>',
-        { foot: '<button class="btn" data-close>ปิด</button><button class="btn" data-set="">ใช้ค่าที่ระบบคิด</button><button class="btn red" data-set="0">ขาด</button><button class="btn primary" data-set="1">มาเรียน</button>' });
-      m.el.addEventListener('click', ev => {
-        const t = ev.target.closest('[data-set]');
-        if (t) busy(t, async () => { await Api.rpc('teacher_live_attendance_set', { p_session: x.id, p_sid: r.sid, p_present: t.dataset.set === '' ? null : t.dataset.set === '1' }); m.close(); ctx.redraw(); });
-      });
+      press = setTimeout(() => { press = 'done'; setCell(b, null); }, 700);   // กดค้าง = กลับไปใช้ค่าที่ระบบคิด
+    });
+    const cancelPress = () => { if (press && press !== 'done') { clearTimeout(press); press = null; } };
+    root.addEventListener('pointerup', cancelPress);
+    root.addEventListener('pointerleave', cancelPress, true);
+    root.addEventListener('contextmenu', e => { const b = cellBtn(e); if (b) { e.preventDefault(); cancelPress(); setCell(b, null); } });
+    root.addEventListener('click', e => {
+      const b = cellBtn(e);
+      if (!b || b.disabled) return;
+      if (press === 'done') { press = null; return; }
+      const c = d.rows.find(x => x.sid === b.dataset.sid).cells[b.dataset.s];
+      setCell(b, c.present !== true);   // มา -> ขาด, ขาด / ยังไม่ตัดสิน -> มา
     });
   }
 

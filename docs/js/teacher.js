@@ -1,10 +1,13 @@
 // ฝั่งครู: สมุดคะแนน นักเรียน รายวิชา ข่าว/ปฏิทิน ตั้งค่า (แบบทดสอบอยู่ใน editor.js)
 const Teacher = (() => {
-  const TABS = [['scores', 'สมุดคะแนน'], ['quizzes', 'แบบทดสอบ'], ['videos', 'วิดีโอควิซ'], ['live', 'ควิซสด'], ['attend', 'เช็คชื่อ'], ['students', 'นักเรียน'], ['subjects', 'รายวิชา'], ['posts', 'ข่าว / ปฏิทิน'], ['settings', 'ตั้งค่า']];
-  let db = null, tab = 'scores', subjectId = '', room = '';
+  const TABS = [['scores', 'สมุดคะแนน'], ['quizzes', 'แบบทดสอบ'], ['videos', 'วิดีโอควิซ'], ['live', 'ควิซสด'], ['attend', 'เช็คชื่อ'], ['students', 'นักเรียน'], ['requests', 'คำร้อง'], ['docs', 'เอกสาร'], ['subjects', 'รายวิชา'], ['posts', 'ข่าว / ปฏิทิน'], ['settings', 'ตั้งค่า']];
+  let db = null, tab = 'scores', subjectId = '', room = '', reqCount = 0;
+  const setReqBadge = () => { const b = document.querySelector('[data-tab=requests]'); if (b) b.innerHTML = 'คำร้อง' + (reqCount ? ` <span class="badge warn">${reqCount}</span>` : ''); };
 
   const load = async () => {
     db = await Api.rpc('teacher_data');
+    reqCount = await Api.rpc('teacher_request_count').catch(() => 0);
+    setReqBadge();
     if (!db.subjects.some(s => s.id === subjectId)) subjectId = db.subjects[0]?.id || '';
   };
   const reload = async () => { await load(); draw(); };
@@ -166,9 +169,13 @@ const Teacher = (() => {
     const rows = [], bad = [];
     text.split('\n').map(l => l.trim()).filter(Boolean).forEach((line, i) => {
       // คัดลอกจาก Excel คั่นด้วยแท็บ หรือพิมพ์คั่นด้วย -
-      const p = (line.includes('\t') ? line.split('\t') : line.split('-')).map(x => x.trim());
+      const linkM = line.match(/https?:\/\/\S+/);
+      const link = linkM ? linkM[0].replace(/[),.;]+$/, '') : '';
+      const rest = linkM ? line.replace(linkM[0], '').replace(/[-\t\s]+$/, '') : line;
+      const p = (rest.includes('\t') ? rest.split('\t') : rest.split('-')).map(x => x.trim());
       if (p.length < 8 || p.length > 9) bad.push(`บรรทัด ${i + 1}: มี ${p.length} ช่อง (ต้องมี 9)`);
-      else rows.push(Object.fromEntries(ROSTER.map((k, j) => [k, p[j] || ''])));
+      else if (link && !/^https:\/\//i.test(link)) bad.push(`บรรทัด ${i + 1}: ลิงก์รูปต้องขึ้นต้นด้วย https://`);
+      else rows.push({ ...Object.fromEntries(ROSTER.map((k, j) => [k, p[j] || ''])), photo: link ? Photo.drive(link) : '' });
     });
     return { rows, bad };
   }
@@ -194,9 +201,9 @@ const Teacher = (() => {
     const inRoom = db.students.filter(s => !room || roomOf(s) === room);
     box.innerHTML = `<div class="stack">
       <div class="card stack"><h3>เพิ่มนักเรียนแบบวางข้อความ</h3>
-        <div class="small dim">บรรทัดละคน: รหัส5หลัก-เลขบัตร13หลัก-เลขที่-ชั้น-ห้อง-คำนำหน้า-ชื่อ-สกุล-ชื่อเล่น (หรือคัดลอกจาก Excel เรียงคอลัมน์ตามนี้)
-          · เลขบัตรถูกเก็บแบบเข้ารหัส ดูย้อนกลับไม่ได้</div>
-        <textarea id="roster" rows="4" placeholder="66101-1100100999001-1-ม.6-1-นาย-สมชาย-รักเรียน-ชาย"></textarea>
+        <div class="small dim">บรรทัดละคน: รหัส5หลัก-เลขบัตร13หลัก-เลขที่-ชั้น-ห้อง-คำนำหน้า-ชื่อ-สกุล-ชื่อเล่น-ลิงก์รูป (หรือคัดลอกจาก Excel เรียงคอลัมน์ตามนี้)
+          · ลิงก์รูปไม่บังคับ (https หรือลิงก์แชร์ Google Drive ที่ตั้งเป็น "ทุกคนที่มีลิงก์") · วางรหัสเดิมซ้ำ = อัปเดตทับ ช่องที่เว้นว่างคงค่าเดิม คะแนนและงานไม่หาย · เลขบัตรถูกเก็บแบบเข้ารหัส ดูย้อนกลับไม่ได้</div>
+        <textarea id="roster" rows="4" placeholder="66101-1100100999001-1-ม.6-1-นาย-สมชาย-รักเรียน-ชาย-https://drive.google.com/file/d/…/view"></textarea>
         <div class="row">${db.subjects.map(s => `<label class="check"><input type="checkbox" class="imp" value="${esc(s.id)}" checked> เข้าวิชา ${esc(s.code)}</label>`).join('')}
           <button class="btn primary" id="import">นำเข้า</button><button class="btn" id="one">เพิ่มทีละคน</button></div></div>
       <div class="row">
@@ -213,7 +220,7 @@ const Teacher = (() => {
       const q = $('#find').value.trim().toLowerCase();
       const list = inRoom.filter(s => !q || `${s.sid} ${fullName(s)} ${s.nickname}`.toLowerCase().includes(q));
       $('#rows').innerHTML = list.slice(0, 300).map(s => `<tr><td>${esc(roomOf(s))}</td><td class="num">${esc(s.no ?? '')}</td><td>${esc(s.sid)}</td>
-        <td>${esc(fullName(s))} <span class="dim">${esc(s.nickname)}</span></td>
+        <td>${esc(fullName(s))} <span class="dim">${esc(s.nickname)}</span>${s.photo ? ' <span class="badge">รูป</span>' : ''}</td>
         <td>${sets.filter(x => x[1].has(s.sid)).map(x => `<span class="badge">${esc(x[0].code)}</span>`).join(' ')}</td>
         <td><button class="btn sm" data-edit="${esc(s.sid)}">แก้</button> <button class="btn sm red" data-del="${esc(s.sid)}">ลบ</button></td></tr>`).join('')
         || '<tr><td colspan="6" class="empty">ไม่พบนักเรียน</td></tr>';
@@ -234,7 +241,9 @@ const Teacher = (() => {
       const { rows, bad } = parseRoster($('#roster').value);
       if (bad.length) return toast(`ยังไม่นำเข้า\n${bad.slice(0, 3).join(' · ')}`, 'bad');
       if (!rows.length) return toast('ยังไม่ได้วางรายชื่อ', 'bad');
-      const res = await Api.rpc('teacher_save_students', { p_rows: rows });
+      const res = await Api.rpc('teacher_save_students', { p_rows: rows.map(({ photo, ...r }) => r) });
+      const pics = rows.filter(r => r.photo).map(r => ({ sid: r.sid, url: r.photo }));
+      if (pics.length) { const pr = await Api.rpc('teacher_save_photos', { p_rows: pics }); res.errors.push(...pr.errors); }
       const sids = rows.map(r => r.sid);
       for (const c of $$('.imp:checked')) await Api.rpc('teacher_enroll', { p_subject: c.value, p_sids: sids, p_on: true });
       toast(`เพิ่มใหม่ ${res.added} · แก้ ${res.updated} · ผิด ${res.errors.length}`, res.errors.length ? 'bad' : 'ok');
@@ -249,16 +258,112 @@ const Teacher = (() => {
     if ($('#bulk-on')) { $('#bulk-on').onclick = bulk(true); $('#bulk-off').onclick = bulk(false); }
   }
 
+  /* ---------------- คำร้องจากนักเรียน ---------------- */
+  const REQ_FIELDS = [['prefix', 'คำนำหน้า'], ['first_name', 'ชื่อ'], ['last_name', 'สกุล'], ['nickname', 'ชื่อเล่น'], ['grade', 'ชั้น'], ['room', 'ห้อง'], ['no', 'เลขที่']];
+  async function requestsTab(box) {
+    box.innerHTML = '<div class="card empty">กำลังโหลด…</div>';
+    const list = await Api.rpc('teacher_requests');
+    reqCount = list.filter(r => r.status === 'pending').length; setReqBadge();
+    const card = r => {
+      const cur = r.current || {};
+      const rows = REQ_FIELDS.filter(([k]) => r.data[k] !== undefined || r.kind === 'new').map(([k, label]) => {
+        const nv = r.data[k] ?? '', ov = cur[k] ?? '', diff = r.kind === 'fix' && String(nv) !== String(ov);
+        return `<tr><td>${label}</td>${r.kind === 'fix' ? `<td class="dim">${esc(ov) || '-'}</td>` : ''}<td ${diff ? 'style="font-weight:700;color:var(--ok)"' : ''}>${esc(nv) || '-'}</td></tr>`;
+      }).join('');
+      return `<div class="card stack"><div class="row between"><div><span class="badge ${r.kind === 'new' ? 'warn' : ''}">${r.kind === 'new' ? 'ลงทะเบียนใหม่' : 'ขอแก้ข้อมูล'}</span>
+          <b>รหัส ${esc(r.sid)}</b> <span class="small dim">${esc(new Date(r.created_at).toLocaleString('th-TH'))}${r.source === 'student' ? ' · ส่งหลังเข้าสู่ระบบ' : ''}</span></div>
+          <span class="badge ${r.status === 'approved' ? 'ok' : r.status === 'rejected' ? 'bad' : 'warn'}">${{ pending: 'รออนุมัติ', approved: 'อนุมัติแล้ว', rejected: 'ไม่อนุมัติ' }[r.status]}</span></div>
+        <div class="wrap"><table><thead><tr><th>ข้อมูล</th>${r.kind === 'fix' ? '<th>ในระบบตอนนี้</th>' : ''}<th>${r.kind === 'fix' ? 'ที่ขอแก้เป็น' : 'ที่กรอก'}</th></tr></thead><tbody>${rows}</tbody></table></div>
+        ${r.cid ? '<div class="small">มีการกรอกเลขบัตรประชาชนใหม่ (เก็บแบบเข้ารหัส เมื่ออนุมัติจะใช้เป็นรหัสเข้าสู่ระบบ)</div>' : ''}
+        ${r.note ? `<div class="small">หมายเหตุ: ${esc(r.note)}</div>` : ''}
+        ${r.decision_note ? `<div class="small dim">เหตุผลของครู: ${esc(r.decision_note)}</div>` : ''}
+        ${r.status === 'pending' ? `<div class="row"><button class="btn green" data-ok="${esc(r.id)}">อนุมัติ</button><button class="btn red" data-no="${esc(r.id)}">ไม่อนุมัติ</button></div>` : ''}</div>`;
+    };
+    box.innerHTML = `<div class="stack"><div class="small dim">นักเรียนส่งคำร้องจากหน้าแรกก่อนเข้าสู่ระบบ หรือจากปุ่ม "ขอแก้ไข" ในหน้าของตัวเอง ตรวจสอบกับทะเบียนจริงก่อนอนุมัติ</div>
+      ${list.map(card).join('') || '<div class="card empty">ยังไม่มีคำร้อง</div>'}</div>`;
+    $$('[data-ok]', box).forEach(b => b.onclick = async () => {
+      const r = list.find(x => x.id === b.dataset.ok);
+      if (r.kind === 'fix') {
+        if (!await ask(`อนุมัติแก้ข้อมูลรหัส ${r.sid}`, { ok: 'อนุมัติ' })) return;
+        return busy(b, async () => { await Api.rpc('teacher_decide_request', { p_id: r.id, p_approve: true, p_note: '', p_subjects: [] }); toast('อนุมัติแล้ว', 'ok'); await reload(); });
+      }
+      const same = db.students.filter(s => s.grade === r.data.grade && s.room === r.data.room).map(s => s.sid);
+      const pre = new Set(db.subjects.filter(sub => same.length && same.filter(id => enrolled(sub.id).has(id)).length * 2 >= same.length).map(sub => sub.id));
+      const m = modal('อนุมัติลงทะเบียน รหัส ' + r.sid, `<div class="stack"><div>เลือกวิชาที่นักเรียนคนนี้เรียน (เลือกให้ตามเพื่อนห้อง ${esc(r.data.grade)}/${esc(r.data.room)} แล้ว)</div>
+        ${db.subjects.map(sub => `<label class="check"><input type="checkbox" data-sub="${esc(sub.id)}" ${pre.has(sub.id) ? 'checked' : ''}> ${esc(sub.code)} · ${esc(sub.name)}</label>`).join('') || '<div class="dim">ยังไม่มีรายวิชา</div>'}</div>`,
+        { foot: '<button class="btn" data-close>ยกเลิก</button><button class="btn green" id="do-ok">อนุมัติ</button>' });
+      $('#do-ok', m.el).onclick = e => busy(e.target, async () => {
+        await Api.rpc('teacher_decide_request', { p_id: r.id, p_approve: true, p_note: '', p_subjects: $$('[data-sub]:checked', m.el).map(c => c.dataset.sub) });
+        m.close(); toast('อนุมัติและเพิ่มนักเรียนแล้ว', 'ok'); await reload();
+      });
+    });
+    $$('[data-no]', box).forEach(b => b.onclick = () => {
+      const r = list.find(x => x.id === b.dataset.no);
+      const m = modal('ไม่อนุมัติคำร้อง รหัส ' + r.sid, '<div class="stack"><label class="f">เหตุผล (นักเรียนจะเห็นเมื่อตรวจรหัส)</label><input id="rj" maxlength="300"></div>',
+        { foot: '<button class="btn" data-close>ยกเลิก</button><button class="btn red" id="do-no">ไม่อนุมัติ</button>' });
+      $('#do-no', m.el).onclick = e => busy(e.target, async () => {
+        await Api.rpc('teacher_decide_request', { p_id: r.id, p_approve: false, p_note: $('#rj', m.el).value, p_subjects: [] });
+        m.close(); toast('บันทึกแล้ว', 'ok'); await reload();
+      });
+    });
+  }
+
+  /* ---------------- เอกสารการเรียน (แนบเป็นลิงก์) ---------------- */
+  function docForm(d) {
+    const v = d || { subject_id: subjectId };
+    formModal(d ? 'แก้เอกสาร' : 'เพิ่มเอกสารการเรียน', `
+      ${field('ชื่อเอกสาร', 'title', v.title, 'required maxlength="200"', true)}
+      ${field('ลิงก์ (https://…)', 'url', v.url, 'required type="url" placeholder="https://drive.google.com/…"', true)}
+      <div class="full"><label class="f">รายวิชา</label><select name="subject_id">${subjectOptions(v.subject_id)}</select></div>
+      ${field('หมายเหตุ (ไม่บังคับ)', 'note', v.note, 'maxlength="500"', true)}
+      <div class="full small dim">ลิงก์ Google Drive ต้องแชร์เป็น "ทุกคนที่มีลิงก์" นักเรียนที่ลงวิชานี้จะเห็นในหน้าคะแนน</div>`,
+      values => Api.rpc('teacher_save_doc', { p: { ...values, id: v.id || '' } }));
+  }
+  function docsTab(box) {
+    const docs = (db.documents || []).filter(d => d.subject_id === subjectId);
+    box.innerHTML = `<div class="stack"><div class="row">
+        <select id="sub" style="width:auto;max-width:100%" aria-label="รายวิชา">${subjectOptions(subjectId)}</select>
+        <button class="btn primary" id="adoc" ${subjectId ? '' : 'disabled'}>+ เพิ่มเอกสาร</button></div>
+      <div class="grid">${docs.map(d => `<div class="card stack"><h3>${esc(d.title)}</h3>
+        <a class="small" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer" style="word-break:break-all">${esc(d.url)}</a>
+        ${d.note ? `<div class="small dim">${esc(d.note)}</div>` : ''}
+        <div class="row"><button class="btn sm" data-edit="${esc(d.id)}">แก้</button><button class="btn red sm" data-del="${esc(d.id)}">ลบ</button></div></div>`).join('')
+        || '<div class="card empty">ยังไม่มีเอกสารในวิชานี้</div>'}</div></div>`;
+    $('#sub', box).onchange = e => { subjectId = e.target.value; draw(); };
+    $('#adoc', box).onclick = () => docForm(null);
+    $$('[data-edit]', box).forEach(b => b.onclick = () => docForm(docs.find(x => x.id === b.dataset.edit)));
+    $$('[data-del]', box).forEach(b => b.onclick = () => remove('doc', b.dataset.del, 'ลบเอกสารนี้ นักเรียนจะไม่เห็นอีก'));
+  }
+
   /* ---------------- รายวิชา ---------------- */
   function subjectForm(s) {
     const v = s || { color: '#4f93d9', show_grade: false, show_rank: false };
+    const copyOpt = s || !db.subjects.length ? '' : `<div class="full"><label class="f">คัดลอกโครงสร้างคะแนนจากวิชา</label>
+        <select name="copy_from"><option value="">ไม่คัดลอก (วิชาว่าง)</option>${db.subjects.map(x => `<option value="${esc(x.id)}">${esc(x.code)} ${esc(x.name)}</option>`).join('')}</select>
+        <div class="small dim">ได้รายการคะแนนและน้ำหนักเหมือนวิชาเดิม ส่วนงาน วิดีโอ แบบทดสอบ และนักเรียน ใส่ใหม่เอง</div></div>`;
+    const have = s ? enrolled(s.id) : new Set();
+    const roomList = rooms(db.students).map(r => {
+      const sids = db.students.filter(x => roomOf(x) === r).map(x => x.sid);
+      return { r, sids, was: !!s && sids.length > 0 && sids.every(id => have.has(id)) };
+    });
+    const roomOpt = roomList.length ? `<div class="full"><label class="f">ใช้กับห้องไหน (ติ๊กห้องที่เรียนวิชานี้)</label>
+        <div class="row">${roomList.map((x, i) => `<label class="check"><input type="checkbox" name="rm_${i}" ${x.was ? 'checked' : ''}> ${esc(x.r)} <span class="dim small">(${x.sids.length})</span></label>`).join('')}</div>
+        <div class="small dim">เพิ่มห้องทีหลังได้ที่แท็บนักเรียน</div></div>` : '';
     formModal(s ? 'แก้รายวิชา' : 'เพิ่มรายวิชา', `
-      ${field('รหัสวิชา', 'code', v.code, 'required')}${field('หน่วยกิต / คาบ', 'credit', v.credit)}
+      ${copyOpt}${field('รหัสวิชา', 'code', v.code, 'required')}${field('หน่วยกิต / คาบ', 'credit', v.credit)}
       ${field('ชื่อวิชา', 'name', v.name, 'required', true)}
       ${field('สีประจำวิชา', 'color', v.color, 'type="color"')}${field('ลำดับการแสดง', 'sort', v.sort ?? 0, 'type="number"')}
       <label class="check full"><input type="checkbox" name="show_grade" ${v.show_grade ? 'checked' : ''}> ประกาศเกรดให้นักเรียนเห็น</label>
-      <label class="check full"><input type="checkbox" name="show_rank" ${v.show_rank ? 'checked' : ''}> แสดงอันดับและสถิติห้อง</label>`,
-      values => Api.rpc('teacher_save_subject', { p: { ...values, id: v.id || '' } }));
+      <label class="check full"><input type="checkbox" name="show_rank" ${v.show_rank ? 'checked' : ''}> แสดงอันดับและสถิติห้อง</label>${roomOpt}`,
+      async values => {
+        const { copy_from, ...rest } = values;
+        roomList.forEach((x, i) => delete rest['rm_' + i]);
+        const id = copy_from ? await Api.rpc('teacher_copy_subject', { p_from: copy_from, p: rest })
+          : await Api.rpc('teacher_save_subject', { p: { ...rest, id: v.id || '' } });
+        for (const [i, x] of roomList.entries()) {
+          if (values['rm_' + i] !== x.was) await Api.rpc('teacher_enroll', { p_subject: id, p_sids: x.sids, p_on: values['rm_' + i] });
+        }
+      });
   }
   function subjectsTab(box) {
     box.innerHTML = `<div class="stack"><div><button class="btn primary" id="add">+ รายวิชา</button></div><div class="grid">
@@ -307,6 +412,7 @@ const Teacher = (() => {
     const s = db.settings;
     box.innerHTML = `<form class="card form" id="set" style="max-width:640px">
       ${field('ชื่อเว็บ', 'site', s.site, 'required', true)}${field('ชื่อครูผู้สอน', 'teacher', s.teacher)}${field('LINE', 'line', s.line)}
+      ${field('ภาคเรียน', 'term', s.term, 'maxlength="20" placeholder="เช่น 2"')}${field('ปีการศึกษา', 'year', s.year, 'maxlength="20" placeholder="เช่น 2569"')}
       ${field('คำคมหน้าแรก', 'quote', s.quote, '', true)}<div class="full"><button class="btn primary">บันทึก</button></div></form>`;
     $('#set').onsubmit = e => {
       e.preventDefault();
@@ -322,7 +428,7 @@ const Teacher = (() => {
     const box = $('#tbody');
     if (!box) return;
     $$('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-    const views = { scores: scoresTab, quizzes: el => Editor.tab(el, ctx), videos: el => VideoTeacher.tab(el, ctx), live: el => LiveTeacher.tab(el, ctx), attend: el => LiveTeacher.attendanceTab(el, ctx), students: studentsTab, subjects: subjectsTab, posts: postsTab, settings: settingsTab };
+    const views = { scores: scoresTab, quizzes: el => Editor.tab(el, ctx), videos: el => VideoTeacher.tab(el, ctx), live: el => LiveTeacher.tab(el, ctx), attend: el => LiveTeacher.attendanceTab(el, ctx), students: studentsTab, requests: requestsTab, docs: docsTab, subjects: subjectsTab, posts: postsTab, settings: settingsTab };
     Promise.resolve(views[tab](box)).catch(e => toast(e.message, 'bad'));
   }
 
@@ -359,8 +465,9 @@ const Teacher = (() => {
     $('#out').onclick = async () => { await Api.teacherSignOut(); db = null; App.go(''); };
     $('#app').innerHTML = `<div class="stack"><div class="tabs all no-print">${TABS.map(t => `<button class="tab" data-tab="${t[0]}">${t[1]}</button>`).join('')}</div><div id="tbody"></div></div>`;
     $$('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; draw(); });
+    setReqBadge();
     draw();
   }
 
-  return { render };
+  return { render, parseRoster };
 })();

@@ -363,18 +363,26 @@ const LiveStudent = (() => {
       : `<div class="lv-att bad">❌ คาบนี้ยังไม่นับว่ามาเรียน (ตอบ ${a.n} จาก ${a.asked} ข้อ ต้องอย่างน้อย ${need} ข้อ)</div>`;
   }
 
+  // ชดเชยการขาดด้วยวิดีโอ: บอกว่าชดเชยแล้วกี่คาบ และต้องดูอีกกี่นาที
+  function makeupLine(mk) {
+    if (!mk || !mk.per || !mk.absent) return '';
+    const need = mk.covered >= mk.absent ? 0 : Math.max(0, Math.ceil((mk.covered + 1) * mk.per - mk.minutes));
+    return `<div class="small ${need ? '' : 'ok'}">ขาด ${mk.absent} คาบ · ชดเชยด้วยวิดีโอแล้ว ${mk.covered} คาบ (ดูครบแล้ว ${mk.minutes} นาที)${need ? ` · ดูคลิปที่ครูเปิดให้อีกประมาณ ${need} นาที ชดเชยได้อีก 1 คาบ` : ''}</div>`;
+  }
+
   // หน้า "การมาเรียน" ของนักเรียน: แยกรายวิชา ดูว่าคาบไหนมา คาบไหนขาด
   function attendanceHtml(list) {
     if (!list || !list.length) return '<div class="card empty">ยังไม่ได้ลงวิชาใด</div>';
     return list.map(sb => {
+      const mk = sb.makeup || {}, cov = new Set(mk.ids || []);
       const done = sb.sessions.filter(x => x.present !== null);
-      const n = done.filter(x => x.present).length, pct = done.length ? Math.round(n / done.length * 100) : null;
+      const n = done.filter(x => x.present || cov.has(x.id)).length, pct = done.length ? Math.round(n / done.length * 100) : null;
       return `<div class="card stack lv-attcard"><div class="row between"><h3 class="grow">${esc(sb.name)}</h3>
           <span class="badge ${pct !== null && pct < 80 ? 'lv-onair' : 'ok'}">${pct === null ? 'ยังไม่มีคาบ' : pct + '%'}</span></div>
-        <div class="small dim">${esc(sb.code)} · มาเรียน ${n} จาก ${done.length} คาบ</div>
-        ${sb.sessions.map(x => `<div class="row between lv-attrow ${x.present === null ? '' : x.present ? 'yes' : 'no'}">
+        <div class="small dim">${esc(sb.code)} · มาเรียน ${n} จาก ${done.length} คาบ</div>${makeupLine(mk)}
+        ${sb.sessions.map(x => `<div class="row between lv-attrow ${x.present === null ? '' : x.present || cov.has(x.id) ? 'yes' : 'no'}">
           <span class="grow"><b>${esc(thDate(x.date))}</b> ${esc(x.title)}<div class="small dim">${x.manual ? 'ครูเช็คชื่อให้' : `ตอบ ${x.n} จาก ${x.asked} ข้อ`}</div></span>
-          <span class="lv-st ${x.present === null ? 'in' : x.present ? 'in' : 'out'}">${x.present === null ? 'กำลังเรียน' : x.present ? '✓ มา' : 'ขาด'}</span></div>`).join('') || '<div class="dim small">ยังไม่มีคาบ</div>'}</div>`;
+          <span class="lv-st ${x.present === null || x.present || cov.has(x.id) ? 'in' : 'out'}">${x.present === null ? 'กำลังเรียน' : x.present ? '✓ มา' : cov.has(x.id) ? '✓ ชดเชยด้วยวิดีโอ' : 'ขาด'}</span></div>`).join('') || '<div class="dim small">ยังไม่มีคาบ</div>'}</div>`;
     }).join('');
   }
   async function attendancePage() {
