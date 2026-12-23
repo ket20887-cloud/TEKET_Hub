@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>de Broglie</title>
+<style>*{box-sizing:border-box}body{margin:0;font-family:Anuphan,Sarabun,Tahoma,sans-serif;font-size:14px;color:#1c2431;background:#fff}
+.head{background:#e4f0fc;color:#1c2431;padding:8px 14px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;font-weight:700}
+.head label{font-weight:400}.stage{position:relative;width:100%}canvas{display:block;width:100%;height:100%}
+.panel{background:#f8fafc;border-top:1px solid #e2e8f0;padding:12px;display:flex;flex-direction:column;gap:12px}
+.line{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.line.between{justify-content:space-between}
+.col{flex:1;min-width:220px}.cap{display:flex;justify-content:space-between;gap:8px;font-weight:700;margin-bottom:6px;font-size:13px}
+input[type=range]{width:100%;height:36px}input[type=checkbox],input[type=radio]{width:18px;height:18px;vertical-align:middle}
+.spectrum-slider{-webkit-appearance:none;appearance:none;height:14px;border-radius:99px;background:linear-gradient(to right,#3b0764,#6d28d9,#2563eb,#06b6d4,#22c55e,#eab308,#f97316,#dc2626,#7f1d1d)}
+.spectrum-slider::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:#fff;border:3px solid #1e293b}
+input[type=range],input[type=radio],input[type=checkbox]{accent-color:#2f6cb3}
+select,button{min-height:40px;border-radius:99px;border:1px solid #cbd9ea;background:#fff;padding:4px 12px;font:inherit;font-weight:700;cursor:pointer}
+button.on{background:#2f6cb3;border-color:#2f6cb3;color:#fff}table{width:100%;border-collapse:collapse}td,th{padding:6px 10px;border-bottom:1px solid #e2e8f0;text-align:left}</style>
+</head>
+<body>
+<div class="head"><span>de Broglie Matter-Wave</span>
+  <span>Ek: <button type="button" class="db-ek-btn on" data-ekmult="1">1×</button> <button type="button" class="db-ek-btn" data-ekmult="4">4×</button> <button type="button" class="db-ek-btn" data-ekmult="9">9×</button> <button type="button" class="db-ek-btn" data-ekmult="16">16×</button></span></div>
+<div class="stage" style="height:220px"><canvas id="sim-debroglie-canvas"></canvas></div>
+<div class="panel"><table><tr><th>อนุภาค</th><th>มวล (kg)</th><th></th></tr>
+  <tr><td>อิเล็กตรอน (Electron)</td><td>9.1 × 10⁻³¹</td><td><button type="button" class="db-sim-btn" data-pidx="0">แสดงคลื่น</button></td></tr><tr><td>โปรตอน (Proton)</td><td>1.67 × 10⁻²⁷</td><td><button type="button" class="db-sim-btn" data-pidx="1">แสดงคลื่น</button></td></tr><tr><td>นิวตรอน (Neutron)</td><td>1.68 × 10⁻²⁷</td><td><button type="button" class="db-sim-btn" data-pidx="2">แสดงคลื่น</button></td></tr><tr><td>อนุภาคแอลฟา (Alpha)</td><td>6.68 × 10⁻²⁷</td><td><button type="button" class="db-sim-btn" data-pidx="3">แสดงคลื่น</button></td></tr>
+</table></div>
+<script>
+const CFG = (() => { try { return JSON.parse(decodeURIComponent(location.hash.slice(1)) || '{}'); } catch { return {}; } })();
+const State = { exam: { answers: {} }, activeSimCleanup: null };
+function post(msg) { parent.postMessage(msg, '*'); }
+function showToast(message) {
+  const t = document.createElement('div');
+  t.textContent = message;
+  t.style.cssText = 'position:fixed;left:8px;right:8px;top:8px;background:#0f172a;color:#fff;padding:8px 12px;border-radius:10px;text-align:center;z-index:9';
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2500);
+}
+function refreshNavBadges() {}
+let lastH = 0;
+setInterval(() => { const h = document.body.scrollHeight; if (Math.abs(h - lastH) > 2) { lastH = h; post({ type: 'LAB_HEIGHT', height: h }); } }, 500);
+
+
+    function wavelengthToColor(nm) {
+        if (nm < 380) return '#6d28d9';
+        if (nm >= 380 && nm < 440) return '#7c3aed';
+        if (nm >= 440 && nm < 475) return '#2563eb';
+        if (nm >= 475 && nm < 500) return '#0891b2';
+        if (nm >= 500 && nm < 565) return '#16a34a';
+        if (nm >= 565 && nm < 590) return '#ca8a04';
+        if (nm >= 590 && nm < 625) return '#ea580c';
+        if (nm >= 625 && nm <= 740) return '#dc2626';
+        return '#991b1b';
+    }
+
+
+    function initDeBroglieSim() {
+        const canvas = document.getElementById('sim-debroglie-canvas');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        let animId = null;
+        let phase = 0;
+        let ekMult = 1;
+
+        const PARTICLES = [
+            { name: 'อิเล็กตรอน (Electron)', baseK: 0.03, color: '#38bdf8' },
+            { name: 'โปรตอน (Proton)', baseK: 0.095, color: '#a78bfa' },
+            { name: 'นิวตรอน (Neutron)', baseK: 0.097, color: '#34d399' },
+            { name: 'อนุภาคแอลฟา (Alpha particle)', baseK: 0.22, color: '#fbbf24' }
+        ];
+        let activeIdx = 1;
+
+        document.querySelectorAll('.db-sim-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                activeIdx = parseInt(btn.dataset.pidx, 10);
+            });
+        });
+
+        document.querySelectorAll('.db-ek-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                ekMult = parseInt(btn.dataset.ekmult, 10);
+                document.querySelectorAll('.db-ek-btn').forEach(b => {
+                    b.classList.toggle('on', parseInt(b.dataset.ekmult, 10) === ekMult);
+                });
+            });
+        });
+
+        function resize() {
+            const rect = canvas.parentElement.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        function loop() {
+            const w = canvas.clientWidth;
+            const h = canvas.clientHeight;
+            ctx.clearRect(0, 0, w, h);
+
+            const sqrtEk = Math.sqrt(ekMult);
+            phase += 0.1 * sqrtEk;
+
+            const p = PARTICLES[activeIdx];
+            const kWave = p.baseK * sqrtEk;
+
+            ctx.fillStyle = '#173052';
+            ctx.fillRect(0, 0, w, h);
+
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(22, 44, w - 44, h - 66, 22);
+            ctx.stroke();
+
+            ctx.fillStyle = '#e2e8f0';
+            ctx.font = '700 13px Prompt, sans-serif';
+            ctx.fillText(`อนุภาค: ${p.name}`, 26, 28);
+
+            ctx.fillStyle = '#38bdf8';
+            ctx.font = '600 12px JetBrains Mono, monospace';
+            ctx.fillText(`Ek = ${ekMult}×`, w - 80, 28);
+
+            const cy = 44 + (h - 66) / 2;
+            ctx.strokeStyle = p.color;
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            for (let x = 38; x <= w - 38; x += 1.5) {
+                const norm = (x - w / 2) / (w * 0.28);
+                const env = Math.exp(-norm * norm * 1.4);
+                const y = cy + Math.sin(x * kWave - phase) * 36 * env;
+                if (x === 38) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+
+            animId = requestAnimationFrame(loop);
+        }
+
+        resize();
+        window.addEventListener('resize', resize);
+        animId = requestAnimationFrame(loop);
+        State.activeSimCleanup = () => {
+            if (animId) cancelAnimationFrame(animId);
+            window.removeEventListener('resize', resize);
+        };
+    }
+
+initDeBroglieSim();
+</script>
+</body>
+</html>
