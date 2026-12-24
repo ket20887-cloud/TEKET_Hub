@@ -313,10 +313,11 @@ const Teacher = (() => {
     const v = d || { subject_id: subjectId };
     formModal(d ? 'แก้เอกสาร' : 'เพิ่มเอกสารการเรียน', `
       ${field('ชื่อเอกสาร', 'title', v.title, 'required maxlength="200"', true)}
-      ${field('ลิงก์ (https://…)', 'url', v.url, 'required type="url" placeholder="https://drive.google.com/…"', true)}
+      ${field('ลิงก์ไฟล์ หรือโฟลเดอร์ Google Drive (https://…)', 'url', v.url, 'required type="url" placeholder="https://drive.google.com/drive/folders/…"', true)}
       <div class="full"><label class="f">รายวิชา</label><select name="subject_id">${subjectOptions(v.subject_id)}</select></div>
       ${field('หมายเหตุ (ไม่บังคับ)', 'note', v.note, 'maxlength="500"', true)}
-      <div class="full small dim">ลิงก์ Google Drive ต้องแชร์เป็น "ทุกคนที่มีลิงก์" นักเรียนที่ลงวิชานี้จะเห็นในหน้าคะแนน</div>`,
+      <label class="check full"><input type="checkbox" name="visible" ${v.visible === false ? '' : 'checked'}> เปิดให้นักเรียนเห็น</label>
+      <div class="full small dim"><b>ใส่ลิงก์โฟลเดอร์ Drive ไว้ครั้งเดียว</b> แล้วลากไฟล์ไปวางในโฟลเดอร์นั้นใน Drive ของคุณได้เลย นักเรียนเปิดลิงก์จะเห็นไฟล์ใหม่ทันที ไม่ต้องมาแก้ที่นี่อีก<br>ต้องตั้งแชร์โฟลเดอร์เป็น "ทุกคนที่มีลิงก์ → ผู้ดู" นักเรียนที่ลงวิชานี้จะเห็นในหน้าคะแนน</div>`,
       values => Api.rpc('teacher_save_doc', { p: { ...values, id: v.id || '' } }));
   }
   function docsTab(box) {
@@ -324,11 +325,16 @@ const Teacher = (() => {
     box.innerHTML = `<div class="stack"><div class="row">
         <select id="sub" style="width:auto;max-width:100%" aria-label="รายวิชา">${subjectOptions(subjectId)}</select>
         <button class="btn primary" id="adoc" ${subjectId ? '' : 'disabled'}>+ เพิ่มเอกสาร</button></div>
-      <div class="grid">${docs.map(d => `<div class="card stack"><h3>${esc(d.title)}</h3>
+      <div class="grid">${docs.map(d => `<div class="card stack" ${d.visible === false ? 'style="opacity:.7"' : ''}><div class="row between"><h3>${/drive\.google\.com\/drive\/(u\/\d+\/)?folders\//.test(d.url) ? '📁 ' : ''}${esc(d.title)}</h3><span class="badge ${d.visible === false ? 'warn' : 'ok'}">${d.visible === false ? 'ซ่อนอยู่' : 'นักเรียนเห็น'}</span></div>
         <a class="small" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer" style="word-break:break-all">${esc(d.url)}</a>
         ${d.note ? `<div class="small dim">${esc(d.note)}</div>` : ''}
-        <div class="row"><button class="btn sm" data-edit="${esc(d.id)}">แก้</button><button class="btn red sm" data-del="${esc(d.id)}">ลบ</button></div></div>`).join('')
+        <div class="row"><button class="btn sm ${d.visible === false ? 'green' : ''}" data-vis="${esc(d.id)}">${d.visible === false ? 'เปิดให้นักเรียนเห็น' : 'ซ่อนจากนักเรียน'}</button><button class="btn sm" data-edit="${esc(d.id)}">แก้</button><button class="btn red sm" data-del="${esc(d.id)}">ลบ</button></div></div>`).join('')
         || '<div class="card empty">ยังไม่มีเอกสารในวิชานี้</div>'}</div></div>`;
+    $$('[data-vis]', box).forEach(b => b.onclick = () => busy(b, async () => {
+      const d = docs.find(x => x.id === b.dataset.vis);
+      await Api.rpc('teacher_save_doc', { p: { id: d.id, subject_id: d.subject_id, title: d.title, url: d.url, note: d.note, sort: d.sort, visible: d.visible === false } });
+      await reload();
+    }));
     $('#sub', box).onchange = e => { subjectId = e.target.value; draw(); };
     $('#adoc', box).onclick = () => docForm(null);
     $$('[data-edit]', box).forEach(b => b.onclick = () => docForm(docs.find(x => x.id === b.dataset.edit)));

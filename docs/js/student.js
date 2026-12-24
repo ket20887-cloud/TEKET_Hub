@@ -183,8 +183,8 @@ const Student = (() => {
   function docsModal(subject) {
     const docs = (data.docs || []).filter(d => d.subject_id === subject.id);
     modal(`เอกสารการเรียน · ${subject.code}`, docs.length ? `<div class="list">${docs.map(d => `<div class="news-item">
-      <b>${esc(d.title)}</b>${d.note ? `<div class="small dim">${esc(d.note)}</div>` : ''}
-      <div style="margin-top:8px"><a class="btn sm primary" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">เปิดเอกสาร</a></div></div>`).join('')}</div>`
+      <b>${/drive\.google\.com\/drive\/(u\/\d+\/)?folders\//.test(d.url) ? '📁 ' : ''}${esc(d.title)}</b>${d.note ? `<div class="small dim">${esc(d.note)}</div>` : ''}
+      <div style="margin-top:8px"><a class="btn sm primary" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${/\/folders\//.test(d.url) ? 'เปิดโฟลเดอร์' : 'เปิดเอกสาร'}</a></div></div>`).join('')}</div>`
       : '<div class="empty">ครูยังไม่ได้แนบเอกสารในวิชานี้</div>');
   }
 
